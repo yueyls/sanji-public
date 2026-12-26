@@ -17,5 +17,6 @@
   "dependencies": {
     "@sanji/core": "file:../core",
     "@sanji/dsh-preset": "file:../preset"
-  }
+  },
+  "license": "MIT"
 }

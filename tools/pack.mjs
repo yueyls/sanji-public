@@ -64,7 +64,7 @@ async function assemble(dir, version) {
     }
   }
   write('package.json', json({
-    name, version: version.version, type: 'module', description: labels[''].en[1],
+    name, version: version.version, license: 'MIT', type: 'module', description: labels[''].en[1],
     engines: { dsh: '^0.3.0-rc.4' }, icon: './icon.svg', exports,
     dsh: { bundle: { patch: './cordis.patch.yml' }, client: ui.dsh.client },
     sanji: version,
@@ -74,6 +74,7 @@ async function assemble(dir, version) {
     { id: 'sanji-ui-entities', name },
     { id: 'skill-sanji', name: `${name}/skill` },
   ] }]))
+  write('LICENSE', read('LICENSE'))
   write('icon.svg', icon)
   write('index.js', read('packages/ui/index.js'))
   write('client.js', client(version))

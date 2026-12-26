@@ -78,6 +78,8 @@ node --test "packages/*/tests/*.test.ts" tools/pack.test.mjs
 
 输出目录为 `dist/dsh-sanji`，同级还有 npm 格式的插件压缩包。桌面宿主集成测试需要设置 `DSH_NODE_EXECUTABLE` 和 `DSH_INSTALL_DIR`，未配置时跳过。
 
-## 第三方组件
+## 许可证
+
+Sanji 采用 [MIT 许可证](LICENSE)。使用、修改和分发时，请在软件副本或实质性部分中保留版权及许可声明。
 
 面板内联了 js-yaml。其版权和 MIT 许可见 [LICENSE.js-yaml](LICENSE.js-yaml)，该文件仅适用于 js-yaml。

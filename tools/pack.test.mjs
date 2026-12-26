@@ -27,6 +27,11 @@ test('release from locked build tools works in isolation', async t => {
   assert.equal(manifest.dependencies, undefined)
   assert.equal(manifest.dsh.client.platform, 'web')
   const read = file => fs.readFileSync(path.join(pkg, file), 'utf8')
+  assert.equal(manifest.license, 'MIT')
+  for (const file of ['LICENSE', 'LICENSE.js-yaml']) {
+    const expected = fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8')
+    assert.equal(read(file).replaceAll('\r\n', '\n'), expected.replaceAll('\r\n', '\n'))
+  }
   const [{ insert }] = load(read(manifest.dsh.bundle.patch))
   assert.deepEqual(insert.map(i => i.id), ['tool-sanji', 'sanji-ui-entities', 'skill-sanji'])
   const [tool, ui, skill] = insert.map(i => installed(i.name))

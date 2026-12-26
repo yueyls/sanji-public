@@ -1,0 +1,9 @@
+{
+  "name": "@sanji/release-tools",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "js-yaml": "4.3.2"
+  }
+}

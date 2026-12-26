@@ -1,0 +1,25 @@
+{
+  "name": "@sanji/core",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "三季（sanji）核心：实体账本与只读定位。零 DSH 依赖，I/O 经 runInContext 注入（DSH ctx.fs 或 node:fs 回退）。",
+  "exports": {
+    ".": {
+      "default": "./src/index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.ts\""
+  },
+  "dependencies": {
+    "js-yaml": "^4.3.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0"
+  }
+}

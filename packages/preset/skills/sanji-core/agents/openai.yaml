@@ -1,0 +1,4 @@
+interface:
+  display_name: "Sanji 文档与任务交接"
+  short_description: "在 Sanji 工作区检索已有知识、按项目约定存放文档，快速接手已有任务"
+  default_prompt: "用 $sanji-core 查看当前工作区的交接记录，概括已有结论、未解决的问题和下一步。"

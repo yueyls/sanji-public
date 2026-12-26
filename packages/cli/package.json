@@ -1,0 +1,21 @@
+{
+  "name": "@sanji/cli",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "sanji 命令行入口：给 DSH 之外的 Agent（Codex 等）用的普通 CLI；与工具面共用 core 引擎、文本渲染和交接视图。",
+  "bin": {
+    "sanji": "bin/sanji.mjs"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test \"tests/*.test.ts\""
+  },
+  "dependencies": {
+    "@sanji/core": "file:../core",
+    "@sanji/dsh-preset": "file:../preset"
+  }
+}

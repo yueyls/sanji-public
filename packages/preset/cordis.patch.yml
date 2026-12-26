@@ -1,0 +1,291 @@
+# cordis.patch.yml — 唯一的 sanji bundle 的装配层
+
+# 顶层 - insert: 声明可独立开关的组件行：tool-sanji（工具，全局）、
+# sanji-ui-entities（GUI 面板）、preset-sanji（三季模式）。
+# 另有一条 - id: 覆盖行给宿主全局技能行补上本包的技能根，它不是组件。
+
+# 改动本文件后必须重启宿主，且重启后新建会话才生效：bundle 行与 persona 不热更，
+# preset 声明在启动时加载，只影响之后创建的 Agent。只重启、继续用老会话，看到的仍是
+# 旧 persona 与旧工具描述（dsh-agent-preset README）。
+
+# 两个依赖在宿主 profile 里是 symlink 指到本仓库（profiles/desktop/package.json 的
+# @sanji/dsh-preset 与 @sanji/dsh-ui-entities 两条 link:）。宿主按 entry 行的 name 枚举
+# client 模块，不按 bundles（dsh-client-modules/src/index.ts）。改完不需要重装或重新
+# link，但进程里已求值的模块不会重新执行：lib/tools.ts 的 TOOL_SPECS 是模块级常量，
+# 只在 import 时求值一次。
+
+# 三季模式 = DSH standard 预设的全部插件 ∪ 三季纪律，是并集不是拼接。把 standard 的行
+# 抄过来再加 sanji 会重复挂载，persona 挂两遍会出现两段自相矛盾的身份声明。
+# preset 的能力必须覆盖 standard 预设的全部能力，逐项判定"用哪份"，不要漏项。
+
+# 工具与技能目录不在本预设里：它们已是 bundle 顶层的组件行与配置覆盖行，在 preset 里
+# 再挂一遍会重复注册工具与技能 provider。
+
+- insert:
+    # 工具面是 lib/tools.ts 里的纯数据表，此处只负责挂载
+    - id: tool-sanji
+      name: '@sanji/dsh-preset/lib/tool.ts'
+      config:
+        dataRootDir: '.sanji'
+
+    # 宿主按 entry 行的 name 枚举 client 模块，所以不必列在 dsh.profile.bundles 里
+    - id: sanji-ui-entities
+      name: '@sanji/dsh-ui-entities'
+
+    - id: preset-sanji
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: sanji
+        name: '三季模式'
+        # 只写"它是什么"，不写工具数、目录形状、字段名这些具体项
+        description: 'DSH 标准模式 + sanji：用实体把不同目标、不同阶段的中间产物隔离开。'
+        plugins:
+          # 这段 persona 每个会话每一轮都在上下文里，长度是持续成本，只保留边界纪律
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              # prefix 必须是 |-（literal），不能用 >-（folded）：>- 把同级非空行之间的
+              # 换行折成空格，6 条 bullet 在真实提示词里只剩 2 行以 - 开头，边界纪律失效
+              # 人设只许用宿主注册的提示词变量（当前只有 model / provider，由
+              # dsh-agent-loop 注册）。不要写 cwd 变量：宿主已删除它，插值严格，找不到
+              # 会在发出任何模型请求之前抛错并整轮失败。工作目录由
+              # session/working-directory 作为必需运行时上下文注入。
+              # 守卫：tests/patch.test.ts 把人设里的模板变量与白名单比对
+              prefix: |-
+                You are a coding agent on the DeepSeek Harness, powered by the {{model}} model,
+                running the sanji（三季）preset.
+
+                Use sanji for entity handoff, document placement and on-demand search. See the
+                sanji-core skill for how; the sanji_* tools carry their descriptions.
+
+                Discipline — these are boundaries, not advice:
+                - ALWAYS pass the entity id explicitly. There is NO global "current entity".
+                  One session may coordinate multiple entities; each is a responsibility unit.
+                - Your entity directory holds your LEDGER and ARTIFACTS — it is NOT your
+                  work scope. Use authorized task scopes.
+                - Use sanji_context for topic discovery. Metadata and relevant files are readable across entities within host and user permissions.
+                  Search hits do not grant access or certify accuracy. Verify sources. Keep temporary outputs in the entity's work/.
+                - Keep the same outcome in its entity; create another only for a separate
+                  outcome, not for each Agent. One sanji_init call with a name is enough;
+                  no mandatory search, confirmation, or category.
+                - Waiting is a statement, not a state. Use sanji_note, tell the human, and
+                  check your own tool list for coordination.
+                - Don't duplicate skill, knowledge, review, or spec management systems;
+                  use DSH's own mechanisms.
+
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+
+          # 时钟：实体比会话活得久、跨很多轮，跨轮次要判时间，而会话自己不知道现在几点。
+          # tool-schedule 管"什么时候回来"，time-context 管"现在是什么时候"，两句缺一
+          # 就判不了"等三天再看"
+          # 刻意不配 timeZone：宿主优先用浏览器时区，配了只会降级成 fallback，而 fallback
+          # 时宿主要求模型去问人，不是猜
+          # 保持默认 600000（10 分钟）：每条读数是持久历史里的一条 user 消息，0 会放大
+          # 上下文成本
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+
+          # bash 与 pwsh 按平台互斥
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+
+          # 只挂 tool-skill 这个读入口，不挂 skill-filesystem 注册 provider：后者是 bundle
+          # 顶层的配置覆盖行，全局层已注册。dsh-skill/lib/index.js 的 collectFresh 无条件
+          # 把 global 层排第一，选中三季模式照样读得到 sanji-core
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+
+          # 提醒挂在会话上，不挂在实体上，账本里没有等待状态。定向等谁（哪个实体）写进
+          # 实体目录，"什么时候回来"交给这条提醒，两者都不进 entity.yaml
+          # dsh-schedule 与 session-persistence-jsonl 由 web-app 层提供，这里只需工具行；
+          # dsh-schedule 不能单独挂载，它要求 Host Web Session controller 与一个 Session
+          # 持久化后端
+          - id: tool-schedule
+            name: '@deepseek-ai/dsh-tool-schedule'
+
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+
+          # goal 是会话持续推进的机制，不写 entity.yaml、不碰实体记录，与 sanji 无耦合
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+
+          # plan mode 约束这个会话要不要先出计划，是会话侧的事，不写 entity.yaml、
+          # 不碰实体记录
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                # section 是 required，没有默认值：不给它整个 profile 加载失败
+                # （plan-mode 需要 non-empty section）。下面照宿主 standard 预设的正本，
+                # 宿主升级后要对一遍
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until exit_plan_mode succeeds or the user switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+                    Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed only to keep the request shape stable. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+
+                    Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+                    Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+                    When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+
+          # 长驻实体会话靠 compaction 续命
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+
+          # 用 standard 的完整版（含 codex/claude-code/workflow/ralph 行）
+          - id: delegation
+            name: cordis:group
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              # 这里只有一行 control：list_agents / send_message / interrupt_agent 已收进
+              # 根入口，子路径导出不再存在。多挂一行子路径会让该行 never started，
+              # mountPreset() 见到 failed 就 throw，选中三季模式的会话直接起不来
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+
+              - id: tool-subagent
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: spawn
+                  toolName: subagent
+                  # 子代理可选模型：三层缺一不可，任一不满足就静默没有这个参数
+                  # ① 宿主挂 @deepseek-ai/dsh-tool-subagent/model-selection-settings 行
+                  #    （dsh-web-app bundle 自带）
+                  # ② 本行 opt-in：modelSelection 暴露 provider/model/reasoning_effort 三个字段，
+                  #    modelDiscovery 注册 list_subagent_models。安装版 Config 只认这两个键
+                  #    （dsh-tool-subagent/lib/index.js:295-309），旧名 modelSelectionSettings
+                  #    会被忽略，导致显式路由报 "child model selection is disabled for this tool instance"
+                  # ③ 用户在设置里授权：Plugins → Subagent →
+                  #    Allow agents to choose models for Subagents + Models agents may choose
+                  # 边界：只对新会话生效，授权清单在会话组成时快照进会话，之后改设置不影响
+                  # 已开的会话；subagent_fork 故意不带这一项，它要让 provider/model 与父相同
+                  # 才能吃到 KV Cache；codex / claude-code 后端会拒绝而不是忽略，那两行
+                  # 保持 disabled: true
+                  modelSelection: true
+                  modelDiscovery: true
+                  backgroundMode: continuable
+
+              - id: tool-subagent-fork
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: fork
+                  toolName: subagent_fork
+                  backgroundMode: continuable
+
+              - id: tool-subagent-codex
+                name: '@deepseek-ai/dsh-tool-subagent'
+                disabled: true
+                config:
+                  provider: codex
+                  toolName: subagent_codex
+                  backgroundMode: one-shot
+                  maxDepth: provider-managed
+
+              - id: tool-subagent-claude-code
+                name: '@deepseek-ai/dsh-tool-subagent'
+                disabled: true
+                config:
+                  provider: claude-code
+                  toolName: subagent_claude_code
+                  backgroundMode: one-shot
+                  maxDepth: provider-managed
+
+              - id: workflow-ptc
+                name: '@deepseek-ai/dsh-workflow-ptc'
+                config:
+                  provider: spawn
+
+              - id: tool-workflow
+                name: '@deepseek-ai/dsh-tool-workflow'
+
+              - id: tool-ralph
+                name: '@deepseek-ai/dsh-tool-ralph'
+                disabled: true
+                config:
+                  subagentProvider: spawn
+                  maxRounds: 64
+
+# 配置覆盖（不是组件行，不进 GUI 的开关列表）
+# 宿主 web-app 层已有 skill-filesystem 这个 entry，这里只给那一行补上本包的技能根，
+# 让 sanji-core 进全局技能层
+
+# 用 - id: 覆盖而不是 - insert: 新增，同 id 会注册两遍 provider
+# （cordis-plugin-include/src/patch.ts:91-105）
+# 覆盖行不要写 name，与目标不一致会整行 skip
+# 顶层 unscoped 注册进 global 层；dsh-skill/lib/index.js 的 collectFresh 把 global 层
+# 无条件排第一，任何挂了 tool-skill 的会话都读得到
+# 自己带 disabled: false：web-app 层把宿主的全局行关掉了，依赖某个 profile 私有的覆盖行
+# 去顶回来会让 bundle 换一份 profile 就失效
+- id: skill-filesystem
+  disabled: false
+  config:
+    customSkillDirs:
+      - !!js process.getBuiltinModule('node:path').join(
+          process.getBuiltinModule('node:path').dirname(
+            process.getBuiltinModule('node:module')
+              .createRequire(baseUrl).resolve('@sanji/dsh-preset/package.json')),
+          'skills')

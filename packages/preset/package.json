@@ -1,0 +1,26 @@
+{
+  "name": "@sanji/dsh-preset",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "保留三季会话模式的 Sanji 源码开发版，提供工具、面板和技能。",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "lib",
+    "skills",
+    "cordis.patch.yml"
+  ],
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@sanji/core": "file:../core"
+  },
+  "devDependencies": {
+    "js-yaml": "^4.3.2"
+  }
+}

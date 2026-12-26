@@ -2,11 +2,11 @@
 
 让 AI 在项目里找到上一次工作的结论、依据和下一步。Sanji 将同一成果的文档、脚本和决定放在一个目录里，支持 DeepSeek Harness（DSH）、Codex 和其他可运行命令行的 Agent。
 
-**[下载 DSH 插件](https://github.com/yueyls/sanji-public/releases/latest) · [Codex 安装](#codex) · [CLI 用法](packages/preset/skills/sanji-core/references/cli.md)**
+**[下载 DSH 插件 ZIP](https://github.com/yueyls/sanji-public/raw/refs/heads/main/downloads/Sanji-DSH-0.2.0.zip) · [发行说明](https://github.com/yueyls/sanji-public/releases/latest) · [Codex 安装](#codex) · [CLI 用法](packages/preset/skills/sanji-core/references/cli.md)**
 
 ## DSH
 
-1. 下载发行页中的 **Sanji-DSH-0.2.0.zip**，解压到固定目录。GitHub 自动生成的 Source code 压缩包用于开发。
+1. 下载 [Sanji-DSH-0.2.0.zip](https://github.com/yueyls/sanji-public/raw/refs/heads/main/downloads/Sanji-DSH-0.2.0.zip)，解压到固定目录。GitHub 自动生成的 Source code 压缩包用于开发。
 2. 在「插件 → 添加插件 → 本地目录」中选择解压后的 `dsh-sanji` 文件夹。该目录内应有 `package.json`。安装后保留目录。
 3. 按宿主提示加载或重启，在新会话里检查 `sanji-core` 技能和「实体」面板。旧开发版与发行版共用组件 ID，避免同时启用。
 

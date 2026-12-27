@@ -1,3 +1,4 @@
+import { withWorkspace } from './workspace.ts'
 // tests/defects.test.ts —— P-1 / P-2 / B11-4b 三条缺陷的回归测试
 //
 // 若往 render.test.ts 里加这些断言，它的兜底夹具在修这三条之前也是全绿的
@@ -10,7 +11,7 @@
 // 对当前 client.js 逐条做定点变异，把该条对应的实现改坏，看它是否唯一地红
 // 夹具必须让两种顺序必然冲突，09 月的实体名字排最前
 // 若名字序与日期序同向，那条断言在坏代码下也绿，是假绿
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 
@@ -93,9 +94,9 @@ function wire(viewText: string) {
      * 而那不是被测的三条缺陷坏了，走宿主本来就传的 actions 参数
      */
     face: (sessionId?: string) =>
-      (tab.opts.inject as (s?: string, a?: unknown) => Record<string, any>)(sessionId, {
+      withWorkspace((tab.opts.inject as (s?: string, a?: unknown) => Record<string, any>)(sessionId, {
         dataSource: 'snapshot',
-      }),
+      })),
   }
 }
 
@@ -191,6 +192,7 @@ async function openPanel(viewText: string, sessionId = 'session-abc') {
   const container = dom.window.document.createElement('div')
   dom.window.document.body.appendChild(container)
   const root = createRoot(container)
+  after(async () => { await act(async () => root.unmount()) })
   const { tabComp, face } = wire(viewText)
   const errors: unknown[] = []
   class Boundary extends React.Component {
@@ -641,17 +643,15 @@ test('⭐⭐ P-6 的回归：点卡片不许把它卸载重建 —— 那会【�
   assert.ok(after, '卡片还在（' + id + '）')
 
   // ① 节点身份：同一个 DOM 节点说明没有被卸载重建
-  assert.equal(
-    after,
-    before,
+  assert.ok(
+    after === before,
     '⚠️ 点一下卡片不许把它卸载重建（React 认为"那个位置的孩子换了身份"时会这么做）',
   )
   assert.ok(container.contains(before), '旧节点不许脱离文档')
 
   // ② 后果：焦点必须还在那张卡上
-  assert.equal(
-    dom.window.document.activeElement,
-    after,
+  assert.ok(
+    dom.window.document.activeElement === after,
     '⚠️ 焦点必须留在被点的卡上 —— 丢了焦点意味着键盘用户点开一张卡后要从文档开头重新 Tab',
   )
 })

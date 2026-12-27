@@ -226,10 +226,6 @@ test('S16 paramsToSchema 不把 required 键泄漏进属性 schema', () => {
   assert.equal('required' in (schema.properties as Record<string, any>).a, false)
 })
 
-// 工具 description 也是教模型怎么用的文本
-// 工具的 description 随 schema 一直在上下文里（比按需加载的 SKILL 更常驻）⇒ 它说错话的代价与 persona 同级
-// 这一组必须存在：只查参数形状与工具名、从不看 description 内容的判据，会把 consume 描述改回唯一允许写别人账本也全绿
-
 test('⭐ 每个工具的 description 都非空且是中文（模型读它决定怎么调）', () => {
   for (const spec of TOOL_SPECS) {
     assert.equal(typeof spec.description, 'string', spec.name + ' 的 description 类型不对')

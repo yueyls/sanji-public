@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import { dump } from 'js-yaml'
+import { dump, load } from 'js-yaml'
 import { getVersion, formatVersion } from '../packages/cli/src/version.mjs'
 import { skillFiles } from './skill-files.mjs'
 
@@ -65,15 +65,23 @@ async function assemble(dir, version) {
   }
   write('package.json', json({
     name, version: version.version, license: 'MIT', type: 'module', description: labels[''].en[1],
-    engines: { dsh: '^0.3.0-rc.4' }, icon: './icon.svg', exports,
+    engines: { dsh: '0.4.0-rc.1' }, icon: './icon.svg', exports,
     dsh: { bundle: { patch: './cordis.patch.yml' }, client: ui.dsh.client },
     sanji: version,
   }))
-  write('cordis.patch.yml', dump([{ insert: [
-    { id: 'tool-sanji', name: `${name}/tool`, config: { dataRootDir: '.sanji' } },
-    { id: 'sanji-ui-entities', name },
-    { id: 'skill-sanji', name: `${name}/skill` },
-  ] }]))
+  const [patch] = load(read('packages/preset/cordis.patch.yml'))
+  const modules = new Map([
+    ['tool-sanji', `${name}/tool`],
+    ['sanji-ui-entities', name],
+    ['skill-sanji', `${name}/skill`],
+  ])
+  for (const row of patch.insert) {
+    if (!modules.has(row.id)) throw new Error('Unexpected Sanji component: ' + row.id)
+    row.name = modules.get(row.id)
+    modules.delete(row.id)
+  }
+  if (modules.size) throw new Error('Missing Sanji component: ' + [...modules].join(', '))
+  write('cordis.patch.yml', dump([patch]))
   write('LICENSE', read('LICENSE'))
   write('icon.svg', icon)
   write('index.js', read('packages/ui/index.js'))
@@ -88,7 +96,7 @@ async function assemble(dir, version) {
   const { metafile } = await build({
     absWorkingDir: root, outdir: dir, bundle: true, splitting: true, format: 'esm',
     platform: 'node', target: 'node22', charset: 'utf8', metafile: true,
-    entryPoints: { tool: 'packages/preset/lib/tool.ts', skill: 'tools/pack-skill.mjs' },
+    entryPoints: { tool: 'packages/preset/lib/tool.ts', skill: 'packages/preset/skill.mjs' },
     alias: { '@sanji/core': './packages/core/src/index.ts', 'js-yaml': yaml },
   })
   for (const file of Object.values(metafile.outputs)) {

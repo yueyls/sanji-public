@@ -1,3 +1,4 @@
+import { useProjection } from './workspace.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
@@ -46,7 +47,7 @@ async function mount(ctx: TestContext, wide = false) {
   const container = document.body.appendChild(document.createElement('div'))
   const root = createRoot(container)
   ctx.after(async () => { await act(() => root.unmount()); container.remove() })
-  await act(async () => { root.render(React.createElement(component, props)) })
+  await act(async () => { root.render(React.createElement(component, { ...props, useProjection })) })
   const search = container.querySelector<HTMLInputElement>('input[type=search]')!
   const sort = container.querySelector<HTMLSelectElement>('select[aria-label=sort]')!
   const project = container.querySelector<HTMLSelectElement>('select:not([aria-label=sort])')!

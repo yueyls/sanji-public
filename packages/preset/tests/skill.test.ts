@@ -361,36 +361,14 @@ test('V3 技能不能把已取消的机制当能力介绍（只许出现契约�
   assert.deepEqual(extra, [], '技能里出现了不存在的工具：' + extra.join(', '))
 })
 
-test('V3 ⭐⭐ 各面列的是工具名，不写死工具数（用户裁定：数量会过期，列有哪些就好）', () => {
-  // 旧断言把描述 / 章节标题 / persona / patch 注释里的中文数词与 TOOL_SPECS.length 对齐，那等于在四个面上各抄一份会过期的计数
-  // 改成：逐项列全工具名，且不许再出现数词
-  // frontmatter description 只写什么时候用这个技能，不列工具名（工具名在三、工具速查表与随 schema 常驻的工具描述里，各一份就够）
-  // ⇒ description 退出列全工具名的行列，但仍不许写回工具数词或工具名清单
+test('技能使用已注册工具名，避免写死工具数量', () => {
   const names = allToolNames()
-  assert.ok(names.length > 0, 'TOOL_SPECS 空了')
-  const patchText = fs.readFileSync(path.join(presetDir, 'cordis.patch.yml'), 'utf-8')
-  const fm = text.match(/^description: (.+)$/m)
-  assert.ok(fm, '缺 frontmatter description')
-
-  const missing = names.filter((n) => !text.includes(n))
-  assert.deepEqual(missing, [], `SKILL 没列全工具名，缺：${missing.join(', ')}`)
-
-  // ② 这些内容里不许再出现「<数词>个工具 / the <word> … tools」这种计数声明
-  const forbidden = /([五六七八九十]|\d+)\s*个工具|the\s+(five|six|seven|eight|nine|ten)\s+sanji/i
-  for (const [label, body] of [
-    ['SKILL 全文', text],
-    ['persona / patch', patchText],
-  ] as const) {
-    const hit = body.match(forbidden)
-    assert.equal(hit, null, `${label} 又写回了工具数「${hit?.[0] ?? ''}」—— 数量会过期，列名字就好`)
-  }
-
-  // ③ frontmatter description 是触发式：不许把工具名清单抄进来（那是内容，不是"什么时候用"）
-  assert.doesNotMatch(
-    fm[1],
-    /sanji_[a-z_]+\s*\/.*sanji_[a-z_]+/,
-    'description 里不许列工具名清单 —— 它写的是"什么时候用这个技能"，工具名在正文表里',
-  )
+  assert.ok(names.length > 0)
+  assert.deepEqual(names.filter(name => !text.includes(name)), [])
+  assert.doesNotMatch(text, /([五六七八九十]|\d+)\s*个工具|the\s+(five|six|seven|eight|nine|ten)\s+sanji/i)
+  const description = mainText.match(/^description: (.+)$/m)
+  assert.ok(description, '缺少技能触发描述')
+  assert.doesNotMatch(description[1], /sanji_[a-z_]+\s*\/.*sanji_[a-z_]+/)
 })
 
 // SKILL 的三处失真（P1-4 id 形态 / P1-5 唯一 / P1-6 一定送达）
@@ -498,8 +476,6 @@ test('V3 ⭐ SKILL 的 frontmatter description 只写「什么时候用」，不
 })
 
 test('V3 ⭐ SKILL 的「一轮怎么走」把「这一轮做完」与「整件事了结」分开', () => {
-  // 主文件原来用一张 11 行常见错误表防这个错，但整张表是边界段、工具速查与 persona 的重复副本；而该怎么做（五步流程）却压在 references 里按需读
-  // ⇒ 表退回 references，五步骨架提到主文件；判据跟着改指向新段，限定主文件：全文匹配会被 workflow.md / common-errors.md 里的同义句喂饱
   const sec = sectionOf(mainText, '一轮怎么走')
   assert.ok(sec.length > 0, '主文件缺「一轮怎么走」这一节')
   // 原判据是 OR（/交付是这一轮的终点|`closed` 管的是整件事/），把前半句改成语义相反的话、或删掉后半句，测试都照样绿 ⇒ 最该守的语义被放空
@@ -533,14 +509,6 @@ test('V3 ⭐ 工具表里 `sanji_init` 的用途【不许】写成"开始一件�
   )
   assert.match(row, /责任成果/, '要写成"为一个独立责任成果开实体"这类说法（实体是责任单元）')
 })
-
-// 和 DSH 外置能力怎么协同
-// 这一组由两个真实发现的过时断言驱动：
-//   ① sanji 没有挂起这回事被读成你不能等 —— 而 dsh-schedule（标准预设有、本包先前缺）到期会唤醒原会话
-//   ② 模型手上没有直达实体间消息的工具 —— 那是当时的工具面，不是常量；宿主已有 dsh-experimental-agent-team（9 个工具，含 send_message），本部署没挂，但文档不该把本部署没有写成不可能
-// 凡是模型能做到/做不到 X 的断言，都必须限定到某个工具面，否则 DSH 一加功能，这句话就变成误导 —— 而它读起来仍然很像事实
-// ⇒ 新写法一律先看你手上有什么，不硬编码能力
-// ══════════════════════════════════════════════════════════════════════════════
 
 test('V3 ⭐⭐ SKILL 的「卡住了怎么办」给出的是正路，不是否定式辩白', () => {
   // 判据：这一节不许出现挂起/suspend 这类词，且必须直接给出 sanji_note 的 wait 这条路

@@ -1,6 +1,3 @@
-// tests/engine-runner.test.ts — S16 验证：会话工作区解析 / 数据根拼接 / sandbox 透传
-// ctx.fs.writeText 的 checkedTarget 用 ctx.sandboxPolicy.resolve() 无参时会拿部署默认根，而数据根在会话工作区下 ⇒ 被判越界
-// 修法是透传会话 cwd，本文件验的就是 sandbox 必须带对 cwd
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -8,61 +5,54 @@ import os from 'node:os'
 import fs from 'node:fs'
 import {
   workspaceOf,
-  sessionOf,
+  engineCtxFrom,
   resolveSandbox,
   sanitizeDataRootDir,
   runEngine,
   formatSanjiError,
 } from '../lib/engine-runner.ts'
+import { makeLocalFs } from './helpers/local-fs.ts'
 import { SanjiError, DATA_ROOT_DIR, DATA_ROOT_DIR_RE } from '@sanji/core'
 
-const execWithCwd = (cwd: unknown) => ({ agent: { session: { header: { cwd } } } })
-
-test('S16 workspaceOf：取会话 header.cwd', () => {
-  assert.equal(workspaceOf(execWithCwd('D:\\proj')), 'D:\\proj')
+const exec = { agent: { session: { header: { cwd: 'D:\\original' } } } }
+const hostAt = (cwd: unknown) => ({
+  workingDirectory: { get: () => cwd, host: () => undefined },
+  get: (name: string) => name === 'fs' ? makeLocalFs() : undefined,
 })
 
-test('S16 workspaceOf：cwd 缺失/非串/空 ⇒ 回退 process.cwd()（fail-soft）', () => {
-  assert.equal(workspaceOf(undefined), process.cwd())
-  assert.equal(workspaceOf({}), process.cwd())
-  assert.equal(workspaceOf(execWithCwd(undefined)), process.cwd())
-  assert.equal(workspaceOf(execWithCwd('')), process.cwd())
-  assert.equal(workspaceOf(execWithCwd(123)), process.cwd())
-})
-
-test('S16 sessionOf：拿 exec.agent.session，缺失为 undefined', () => {
-  const s = { header: { cwd: 'x' } }
-  assert.equal(sessionOf({ agent: { session: s } }), s)
-  assert.equal(sessionOf({}), undefined)
-  assert.equal(sessionOf(undefined), undefined)
-})
-
-test('S16 ⭐⭐ resolveSandbox 必须带【会话 cwd】（旧仓库在此踩过"数据根误判越界"）', () => {
-  const resolved: unknown[] = []
-  const svc = {
-    resolve(req?: unknown) {
-      resolved.push(req)
-      return { mode: 'workspace-write', workspaceRoot: 'D:\\proj' }
-    },
+test('工作目录取自 DSH 服务，拒绝缺失、相对路径和未指定盘符的 Windows 路径', () => {
+  const cwd = process.cwd()
+  assert.equal(workspaceOf(hostAt(cwd), exec), cwd)
+  assert.throws(() => workspaceOf(hostAt(cwd), {}), /会话或工作目录服务不可用/)
+  for (const path of [undefined, 123, '', 'relative', 'D:drive-relative', cwd + '\0bad', ...(process.platform === 'win32' ? ['\\rooted', '/rooted'] : [])]) {
+    assert.throws(() => workspaceOf(hostAt(path), exec), /无法解析/)
   }
-  const exec = execWithCwd('D:\\proj')
-  const sandbox = resolveSandbox(svc, exec)
-
-  assert.equal(sandbox?.cwd, 'D:\\proj', 'sandbox.cwd 必须是会话工作区 —— 否则沙箱拿部署默认根判越界')
-  assert.equal((sandbox?.policy as { workspaceRoot?: string })?.workspaceRoot, 'D:\\proj')
-  // 必须把 session 传给它（否则它 resolve 出的是部署默认根）
-  assert.deepEqual(resolved, [{ session: exec.agent.session }])
+  if (process.platform === 'win32') {
+    for (const path of ['D:\\项目 A', 'E:/项目 B', '\\\\host\\share\\checkout']) {
+      assert.equal(workspaceOf(hostAt(path), exec), path)
+    }
+  }
 })
 
-test('S16 resolveSandbox：服务缺失 ⇒ undefined（standalone，fsp 回退 node:fs）', () => {
-  assert.equal(resolveSandbox(undefined, execWithCwd('D:\\x')), undefined)
-  assert.equal(resolveSandbox({}, execWithCwd('D:\\x')), undefined, '没有 resolve 方法也算缺失')
+test('部署默认目录仅在会话投影明确记录该路径时可用', () => {
+  const cwd = process.cwd()
+  const workingDirectory = { ...hostAt(cwd).workingDirectory, defaultDirectory: cwd }
+  let directory: string | null = null
+  const ctx = { workingDirectory, get: () => ({ getProjections: () => ({ values: { workingDirectory: directory } }) }) }
+  assert.throws(() => workspaceOf(ctx, exec), /尚未记录/)
+  directory = cwd
+  assert.equal(workspaceOf(ctx, exec), cwd)
 })
 
-test('S16 resolveSandbox：policy 没给 workspaceRoot ⇒ 回退会话 cwd（不交白卷）', () => {
-  const svc = { resolve: () => ({ mode: 'workspace-write' }) }
-  const sandbox = resolveSandbox(svc, execWithCwd('D:\\fallback'))
-  assert.equal(sandbox?.cwd, 'D:\\fallback')
+test('sandbox 使用有效工作目录，保留宿主策略及父工具令牌', () => {
+  const policy = { mode: 'workspace-write', workspaceRoot: 'D:\\authorization-root' }
+  const svc = { resolve(request: unknown) {
+    assert.deepEqual(request, { session: exec.agent.session, parent: 'parent' })
+    return policy
+  } }
+  const cwd = 'D:\\checkout-B'
+  assert.deepEqual(resolveSandbox(svc, { ...exec, parent: { token: 'parent' } }, cwd), { cwd, policy })
+  assert.equal(resolveSandbox(undefined, exec, cwd).cwd, cwd)
 })
 
 test('S16 sanitizeDataRootDir：非法值回退默认，合法值保留', () => {
@@ -111,7 +101,7 @@ test('S16 ⭐ runEngine：数据根 = <会话 cwd>/<dataRootDir>（真落盘验�
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sanji-er-'))
   try {
     let seenRoot: string | undefined
-    await runEngine({}, execWithCwd(cwd), '.sanji', async () => {
+    await runEngine(await engineCtxFrom(hostAt(cwd), exec, '.sanji'), async () => {
       const { ctxDataRoot } = await import('@sanji/core')
       seenRoot = ctxDataRoot()
     })
@@ -125,7 +115,7 @@ test('S16 runEngine：非法 dataRootDir ⇒ 回退默认（不放任它跑出�
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sanji-er2-'))
   try {
     let seenRoot: string | undefined
-    await runEngine({}, execWithCwd(cwd), '../evil', async () => {
+    await runEngine(await engineCtxFrom(hostAt(cwd), exec, '../evil'), async () => {
       const { ctxDataRoot } = await import('@sanji/core')
       seenRoot = ctxDataRoot()
     })

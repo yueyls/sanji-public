@@ -1,3 +1,4 @@
+import { withWorkspace, useProjection } from './workspace.ts'
 // tests/render.test.ts —— 真 React 渲染烟测，jsdom + react-dom/client
 //
 // client.test.ts 那种假 React 抓不到这里的缺陷：它只把组件当普通函数调一次，看不见 React 的规则
@@ -115,10 +116,10 @@ function wire(viewText: string): Wiring {
      * 走的是宿主本来就传的第二个参数 actions，不是我们发明的通道
      */
     face: (sessionId?: string) =>
-      (tab.opts.inject as (s?: string, a?: unknown) => Record<string, any>)(sessionId, {
+      withWorkspace((tab.opts.inject as (s?: string, a?: unknown) => Record<string, any>)(sessionId, {
         dataSource: 'snapshot',
-      }),
-    viewProps: { sessionId: 'session-abc', dataSource: 'snapshot' },
+      })),
+    viewProps: { useProjection, sessionId: 'session-abc', dataSource: 'snapshot' },
     registered: regs.map((r) => r.key || '?'),
     localeRegistered,
   }

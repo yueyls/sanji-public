@@ -2,11 +2,15 @@
 
 让 AI 在项目里找到上一次工作的结论、依据和下一步。Sanji 将同一成果的文档、脚本和决定放在一个目录里，支持 DeepSeek Harness（DSH）、Codex 和其他可运行命令行的 Agent。
 
-**[下载 DSH 插件 ZIP](https://github.com/yueyls/sanji-public/raw/refs/heads/main/downloads/Sanji-DSH-0.2.0.zip) · [发行说明](https://github.com/yueyls/sanji-public/releases/latest) · [Codex 安装](#codex) · [CLI 用法](packages/preset/skills/sanji-core/references/cli.md)**
+**[下载 DSH 插件 ZIP](https://github.com/yueyls/sanji-public/raw/refs/heads/main/downloads/Sanji-DSH-0.2.1.zip) · [发行说明](https://github.com/yueyls/sanji-public/releases/latest) · [Codex 安装](#codex) · [CLI 用法](packages/preset/skills/sanji-core/references/cli.md)**
 
 ## DSH
 
-1. 下载 [Sanji-DSH-0.2.0.zip](https://github.com/yueyls/sanji-public/raw/refs/heads/main/downloads/Sanji-DSH-0.2.0.zip)，解压到固定目录。GitHub 自动生成的 Source code 压缩包用于开发。
+**Sanji v0.2.1 适用于 DSH 0.4.0-rc.1。** 使用 DSH 0.3 的用户请保留 [v0.2.0](https://github.com/yueyls/sanji-public/raw/refs/heads/main/downloads/Sanji-DSH-0.2.0.zip)。
+
+本版移除了专用的「三季」会话模式。工具、技能和实体面板可直接在普通会话中使用。同一会话切换本地工作目录后，面板、交接预览和自动刷新会跟随切换。无法确定工作目录或使用远程主机时，工具会停止写入。原有 YAML 账本无需迁移。
+
+1. 下载 [Sanji-DSH-0.2.1.zip](https://github.com/yueyls/sanji-public/raw/refs/heads/main/downloads/Sanji-DSH-0.2.1.zip)，解压到固定目录。GitHub 自动生成的 Source code 压缩包用于开发。
 2. 在「插件 → 添加插件 → 本地目录」中选择解压后的 `dsh-sanji` 文件夹。该目录内应有 `package.json`。安装后保留目录。
 3. 按宿主提示加载或重启，在新会话里检查 `sanji-core` 技能和「实体」面板。旧开发版与发行版共用组件 ID，避免同时启用。
 

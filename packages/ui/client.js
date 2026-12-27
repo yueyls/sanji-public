@@ -8,7 +8,7 @@
  * 注入面放进 ref 是为了不每次渲染重订订阅
  *
  * 不能用 shell.overlay，Escape 关闭 / 遮罩点击 / 关闭按钮 / role="dialog" 全归框架
- * remote.workspaceFiles.read 第 1 个实参是 sessionId 字符串本身，不是 { sessionId } 对象；传对象时 8 处调用点读不到实体、面板空且不抛
+ * 工作目录由当前会话的 workingDirectory 和 workingDirectoryHost 投影提供。
  *
  * 解析器必须支持锚点
  * watchView 必须由调用方传路径
@@ -18,7 +18,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const sanjiVersion = '0.2.0-dev'
+    const sanjiVersion = '0.2.1-dev'
 // >>> EMBEDDED js-yaml (BEGIN — 由 tools/embed-yaml.mjs 生成，不要手改) >>>
 // 来源：packages/core/node_modules/js-yaml/dist/js-yaml.min.js（js-yaml 4.x · MIT）
 // ⚠️ 内联的理由见 tools/embed-yaml.mjs 头注（浏览器 require 只认宿主冻结表）。
@@ -36,19 +36,10 @@ window.__ModuleLoader__.load({
     /** 版本标记：用来分辨页面里跑的是哪一版代码（换 client.js 后刷新页面即可）。 */
     const MARK = 'v27' // v27 = 退役消费关系展示（只留实体/入口/决策历史与实体计数）· v26 = 入口指针上屏 + 去掉死的「最近会话」排序
     // 改版本号时同步改提交信息，否则标记指向错的版本
-    /**
-     * 快照文件名（相对数据根）
-     *
-     * VIEW_FILE 只能是文件名，数据根是运行时探测的可配置项；写死数据根会让面板读 .sanji/view.json 而引擎写到 .myroot/view.json，提示语指向错误方向
-     * DEFAULT_ROOT 必须与引擎的 DATA_ROOT_DIR 一致（core/src/infra/paths.ts）
-     */
     const VIEW_FILE = 'view.json'
     /** 账本文件名（与 core/src/domain/entity.ts 的 entityFilePath 返回的 entity.yaml 一致）。 */
     const YAML_FILE = 'entity.yaml'
-    /** 数据根默认值（引擎的 DATA_ROOT_DIR；探测的起点，不是硬绑定）。 */
     const DEFAULT_ROOT = '.sanji'
-    /** 默认的数据根 + 文件名拼出来的路径（探测失败时用它读）。 */
-    const VIEW_PATH = DEFAULT_ROOT + '/' + VIEW_FILE
     /** 分页上限（防死循环）。 */
     const MAX_PAGES = 40
     /** 拼接上限（万一分页契约被违反也不许把内存撑爆）。 */
@@ -118,10 +109,11 @@ window.__ModuleLoader__.load({
       // tab 没有标题行（框架管），把"面板在读哪个文件"挂在统计行的 title 上
       // 悬停只写"数据从哪来"，不能写「账本快照 · .sanji/view.json」，默认直读账本不读 view.json，会显示不存在的文件名
       'panel.subtitle': '数据来自 sanji 账本',
-      'panel.empty': '暂无实体',
+      'panel.empty': '当前工作区暂无实体',
+      'panel.emptyNamed': '当前工作区没有旧命名实体',
+      'panel.workspace': '工作区',
       // 常驻行与空态分开：有健康实体 + 有坏账本时也要看得到少了几个，读不到与是空的必须分开表达
       'panel.skippedBanner': '读取不完整：有 {n} 处目录或账本未能完整读取，已显示可用的实体。',
-      'panel.incompleteList': '目录列表不完整：',
       'panel.emptyFiltered': '没有符合条件的实体',
       'panel.loading': '读取中…',
       'panel.waiting': '等待会话…',
@@ -134,11 +126,12 @@ window.__ModuleLoader__.load({
       'panel.autoOff': '自动刷新：关',
       // 不要写「顶栏那个按钮要在会话里点」：正文是右侧栏 tab 或主区 View，用户已在一格里
       'panel.noSession': '这一格没带上会话 —— 请切到一个会话，再从那里打开。',
+      'panel.noWorkspace': '当前会话的工作目录尚未解析，暂时无法读取账本。',
       // 不要把内部服务名写进文案；workspaceFiles 换成用户看得懂的"文件服务"
       'panel.namespace': '读不到文件服务',
       'panel.readFailed': '读取失败',
       // 提示语要说明"面板在找什么"，数据根是可配置的，不要断言"sanji 没写账本"；保留路径与下一步
-      'panel.noSnapshot': '没有找到 sanji 的数据 —— 面板找的是数据根下的 ' + VIEW_FILE + '。先让 sanji 写一次（init / update / note 任一）就会生成；如果你改过数据根目录，看下面的探测路径',
+      'panel.noSnapshot': '没有找到 sanji 的数据 —— 面板找的是数据根下的 ' + VIEW_FILE + '。先让 sanji 写一次（init / update / note 任一）就会生成；如果你改过数据根目录，请核对下方路径',
       'panel.triedPaths': '已试过：',
       'panel.emptySnapshot': '数据是空的',
       // 不要给已删的文案键留空字符串墓碑，说明写在这里
@@ -250,9 +243,10 @@ window.__ModuleLoader__.load({
       'panel.title': 'sanji entities',
       // 见中文那份的说明（挂在统计行的 title 上）
       'panel.subtitle': 'Data from the sanji ledger',
-      'panel.empty': 'No entities yet',
+      'panel.empty': 'No entities in this workspace yet',
+      'panel.emptyNamed': 'No legacy entities in this workspace',
+      'panel.workspace': 'Workspace',
       'panel.skippedBanner': 'Incomplete scan: {n} directories or ledgers could not be read in full. Available entities are shown.',
-      'panel.incompleteList': 'Incomplete directory listing: ',
       'panel.emptyFiltered': 'No entities match',
       'panel.loading': 'Loading…',
       'panel.waiting': 'Waiting for a session…',
@@ -264,6 +258,7 @@ window.__ModuleLoader__.load({
       'panel.autoOn': 'Auto-refresh: on',
       'panel.autoOff': 'Auto-refresh: off',
       'panel.noSession': 'This pane carried no session — switch to a session and open it from there.',
+      'panel.noWorkspace': 'Waiting for the current session’s working directory.',
       'panel.namespace': 'Cannot reach the file service',
       'panel.readFailed': 'Reading failed',
       'panel.noSnapshot': 'No sanji data found — the panel looks for ' + VIEW_FILE + ' under the data root. Any sanji write (init / update / note) creates it; if you changed the data root, check the probed paths below',
@@ -401,95 +396,85 @@ window.__ModuleLoader__.load({
           return ctx.remote ? ctx.remote.workspaceFiles : undefined
         }) ||
         attempt('get', function () {
-          return typeof ctx.get === 'function' ? ctx.get('remote.workspaceFiles') : undefined
+          return typeof ctx.get === 'function' ? ctx.get('remote:workspaceFiles') : undefined
         })
       return { ns: ns, shapes: seen.join(' ') }
     }
 
-    /**
-     * 把 remote.workspaceFiles 绑到一个会话上，之后只剩 (path, …)
-     *
-     * 客户端第 1 参是 SessionId 本身，不是 { sessionId } 对象；传对象不报参数个数错，会走到查询期才失败，表现为面板一个实体都没有且不抛
-     * ⇒ 收成一个绑定函数，形状只在 scopedWf 一处确定
-     *
-     * @param wf - ctx.remote.workspaceFiles（或它的 ctx.get(...) 兜底）
-     * @param sessionId - 要绑的会话；空值直接判失败
-     */
-    function scopedWf(wf, sessionId) {
-      const sid = sessionId === undefined || sessionId === null ? '' : String(sessionId)
-      /**
-       * 每个方法都过这一道：建面时抛会让"探测失败就退回默认"的调用整条断掉，这里要拦的是发出去的那次调用
-       * 有意的重复（三处同句），它是契约说明，提取成 assertSid() 反而看不清谁在守这条契约
-       */
-      const needSid = function () {
-        if (!sid) throw new Error('workspaceFiles: 缺 sessionId（客户端第 1 参就是 SessionId，不是对象）')
+    function useWorkspace(useProjection) {
+      const local = useProjection?.('workingDirectory')
+      const host = useProjection?.('workingDirectoryHost')
+      const dataRoot = useProjection?.('sanjiDataRoot') ?? DEFAULT_ROOT
+      if (!safeParts(dataRoot) || dataRoot.includes('/')) return null
+      if (host !== null && (typeof host?.id !== 'string' || !host.id)) return null
+      const raw = host === null ? local : host.cwd
+      if (typeof raw !== 'string') return null
+      const cwd = raw.replace(/\\/g, '/')
+      if (!/^(?:[a-z]:\/|\/(?!\/)|\/\/[^/]+\/[^/]+)/i.test(cwd) || /[\x00-\x1f]|(?:^|\/)\.{1,2}(?:\/|$)/.test(cwd)) return null
+      return { cwd, hostId: host?.id, dataRoot }
+    }
+
+    function locationOf(workspace, relative) {
+      const parts = relative === '.' ? [] : safeParts(relative)
+      if (!workspace || !parts) throw new Error('workspaceFiles: invalid location')
+      const { cwd, hostId } = workspace
+      const path = parts.length ? cwd.replace(/\/+$/, '') + '/' + parts.join('/') : cwd
+      return hostId ? { path, hostId } : { path }
+    }
+
+    function scopedWf(wf, sid, workspace, lifetime) {
+      const at = (path, signal) => {
+        if (!sid) throw new Error('workspaceFiles: missing session')
+        signal?.throwIfAborted()
+        return locationOf(workspace, path)
       }
       return {
-        list: function (path, signal) {
-          needSid()
-          return wf.list(sid, path, signal)
-        },
-        read: function (path, range, signal) {
-          needSid()
-          return wf.read(sid, path, range, signal)
-        },
-        changes: function (path, signal) {
-          needSid()
-          return wf.changes(sid, path, signal)
-        },
+        list: (path, signal = lifetime) => wf.list(sid, at(path, signal), signal),
+        read: (path, range, signal = lifetime) => wf.read(sid, at(path, signal), range, signal),
+        stat: typeof wf.stat === 'function' ? (path, signal) => wf.stat(sid, at(path, signal), signal) : undefined,
+        changes: (path, signal) => wf.changes(sid, at(path, signal), signal),
       }
     }
 
-    /**
-     * 读数据（两条路：直读账本 / 读快照），永不抛，任何失败都变成 { error }
-     *
-     * @param source - ledger / snapshot；省略时用 DATA_SOURCE，给对比验收用（同一数据根两条路结果必须一致）
-     * @returns `{ model, viewPath, source, dataRoot }` 或 `{ error }`
-     *   dataRoot 是本次实际用的数据根；「打开文件」必须用它补前缀，不能写死 .sanji
-     *   快照里链接的 dir 是相对数据根，宿主地址契约收的是工作区相对路径，数据根是运行时探测的，写死会在改过根时又坏
-     *   ledger 那条用探测到的 root.path；snapshot 那条用 view.json 的所在目录
-     */
-    async function readView(ctx, sessionId, source) {
+    async function viewVersion(sc, path, signal) {
+      if (!sc.stat) return undefined
+      try {
+        const result = await sc.stat(path, signal)
+        if (result?.ok === false) return result.error?.code === 'workspace-file/not-found' ? null : undefined
+        return (result?.value ?? result)?.version
+      } catch {
+        return undefined
+      }
+    }
+
+    async function readView(ctx, sessionId, source, workspace, signal = new AbortController().signal, subscribing = false) {
       const t = translator(null)
       if (!sessionId) return { error: '（' + MARK + '）' + t('panel.noSession') }
+      if (!workspace) return { error: t('panel.noWorkspace') }
       const picked = namespaceOf(ctx)
       if (!picked.ns) {
         return { error: '（' + MARK + '）' + t('panel.namespace') + ' [ ' + picked.shapes + ' ]' }
       }
-      const wf = picked.ns
+      const sc = scopedWf(picked.ns, sessionId, workspace, signal)
 
-      // 形状只在这里定一次：客户端第 1 参是 SessionId 字符串（不是对象），错了也不抛，只表现为面板空
-      const sc = scopedWf(wf, sessionId)
-
-      // 先定位数据根，再读快照
-      // 不能对 VIEW_PATH 硬编码读，数据根是可配置项；配成 .myroot 时引擎写到 .myroot/view.json 而面板去读 .sanji/view.json，提示语会把用户指向错误方向
-      // 修法：先列工作区根，找带 view.json 的目录（优先 .sanji），找不到就用默认路径去读，并把实际探测过的路径写进提示语
-      // tried 必须在 try 外面声明，否则 catch 那条路够不到它，传输层失败时提示语不告诉面板在找哪
-      let tried = [VIEW_PATH]
+      const dataRoot = workspace.dataRoot ?? DEFAULT_ROOT
+      const viewPath = dataRoot + '/' + VIEW_FILE
+      const tried = [viewPath]
       const fromLedger = (source || DATA_SOURCE) === 'ledger' || source === 'named'
       try {
-        // 数据源可切，保留两条路是为了同一数据根两条路结果必须一致
-        // 默认 ledger：view.json 只在 sanji 写操作时刷新，读它必然滞后
-        // 开关只能是模块级常量：从 ctx 读未声明的服务会当场抛并被 try/catch 吞掉 ⇒ 静默失败，宿主没有这个服务可声明
-        // 对比验收见 tests/ledger.test.ts（两条路都直接调，不靠开关切）
+        const version = subscribing && typeof picked.ns.changes === 'function' ? await viewVersion(sc, viewPath, signal) : undefined
         if (fromLedger) {
-          const root = await locateDataRoot(sc, t)
-          const led = await readLedgerModel(ctx, sessionId, root, source === 'named')
-          if (led.error) return { error: led.error }
-          // dataRoot 一并交出去，「打开文件」要拿它补地址前缀
-          return { model: led.model, viewPath: null, source: source || DATA_SOURCE, skipped: led.skipped || 0, dataRoot: root.path }
+          const root = await ledgerRoot(sc, dataRoot)
+          const led = await readLedgerModel(sc, root, source === 'named')
+          return { model: led.model, viewPath: null, source: source || DATA_SOURCE, skipped: led.skipped || 0, dataRoot, version }
         }
-
-        const found = await locateViewPath(sc, sessionId)
-        tried = found.tried
 
         // Remote 调用返回的是 RemoteResult 信封（{ok:true,value} / {ok:false,error}），不是裸页；正本 dsh-client-ui-sidebar-documentpreview/lib/client.js:1188
         // 不传 limit，页长由宿主 cap 决定，写死会在 cap 变小时 bad-request
         let text = ''
         let offset = 1
         for (let page = 0; page < MAX_PAGES; page++) {
-          const ctl = typeof AbortController === 'function' ? new AbortController() : undefined
-          const raw = await sc.read(found.path, { offset: offset }, ctl ? ctl.signal : undefined)
+          const raw = await sc.read(viewPath, { offset })
           if (raw && raw.ok === false) return { error: messageFor(raw.error, t, tried) }
           const body = raw && raw.ok === true && raw.value ? raw.value : raw
           if (!body || typeof body !== 'object') break
@@ -502,10 +487,8 @@ window.__ModuleLoader__.load({
           offset = base + lines
           if (text.length > MAX_CHARS) break
         }
-        if (!text.trim()) return { error: t('panel.emptySnapshot') + '（' + found.path + '）' }
-        // 快照这条路的根 = view.json 的所在目录（locateViewPath 返回的是文件路径）
-        const snapRoot = found.path.indexOf('/') >= 0 ? found.path.slice(0, found.path.lastIndexOf('/')) : '.'
-        return { model: normalizeViewModel(JSON.parse(text)), viewPath: found.path, source: 'snapshot', dataRoot: snapRoot }
+        if (!text.trim()) return { error: t('panel.emptySnapshot') + '（' + viewPath + '）' }
+        return { model: normalizeViewModel(JSON.parse(text)), viewPath, source: 'snapshot', dataRoot, version }
       } catch (e) {
         return { error: messageFor(e, t, fromLedger ? null : tried) }
       }
@@ -521,110 +504,21 @@ window.__ModuleLoader__.load({
     const DATA_SOURCE = 'ledger'
 
     async function ledgerDirectory(sc, path) {
-      const ctl = typeof AbortController === 'function' ? new AbortController() : undefined
-      const raw = await sc.list(path, ctl ? ctl.signal : undefined)
+      const raw = await sc.list(path)
       if (raw && raw.ok === false) throw raw.error
       const body = raw && raw.ok === true ? raw.value : raw
       if (!body || !Array.isArray(body.entries)) throw new Error('workspaceFiles.list: ' + path)
       return { path, entries: body.entries, truncated: body.truncated === true }
     }
 
-    /**
-     * 找数据根（直读账本要用的是根，不是 view.json 那个文件路径）
-     *
-     * 判据与 locateViewPath 同一套（优先 .sanji，再列工作区根找点前缀目录），但认的是"里面有年月目录"而不是"里面有 view.json"，因为直读账本时 view.json 可能根本不存在
-     * 未发现库可视作空库，但无法读全候选目录时不能断言没有实体。
-     *
-     * @param sc - 已绑定会话的 workspaceFiles（scopedWf 的产物）；收绑定过的、不收裸面，裸面第 1 参形状会在每个调用点各写一遍，而写错的形状不抛
-     */
-    async function locateDataRoot(sc, t) {
-      let unreadable
-      const probe = async function (path) {
-        try {
-          const dir = await ledgerDirectory(sc, path)
-          if (dir.truncated && !unreadable) unreadable = new Error(t('panel.incompleteList') + path)
-          return dir
-        } catch (e) {
-          const reason = String((e && (e.code || e.message)) || e)
-          const absent = path !== '.' && /^(?:ENOENT|(?:workspace-file\/)?not-found)(?:$|[:\s])/i.test(reason)
-          if (!absent && !unreadable) {
-            unreadable = e || new Error(path)
-          }
-          return null
-        }
-      }
-      const hasMonths = dir => dir && dir.entries.some(e => e && e.type === 'directory' && isYearMonthName(e.name))
-      const fallback = await probe(DEFAULT_ROOT)
-      if (hasMonths(fallback)) return fallback
-      const workspace = await probe('.')
-      for (const e of workspace ? workspace.entries : []) {
-        if (!e || e.type !== 'directory' || !/^\.[^/\\]+$/.test(e.name) || e.name === '..' || e.name === DEFAULT_ROOT) continue
-        const candidate = await probe(e.name)
-        if (hasMonths(candidate)) return candidate
-      }
-      if (unreadable) throw unreadable
-      return fallback || { path: DEFAULT_ROOT, entries: [], truncated: false }
-    }
-
-    /**
-     * 找 view.json 到底在哪个数据根下
-     *
-     * 优先 .sanji（引擎的 DATA_ROOT_DIR 默认值 + 本仓库装配行传的值），找不到再列工作区根、看哪个点前缀目录里有 view.json
-     * 只列一层（list(root)），数据根是工作区直接子目录，不需要递归
-     * 失败不抛，拿不到目录列表时退回默认路径，只是提示语里会印出"探测过哪些路径"
-     *
-     * @returns `{ path, tried }` —— path 是要读的那个文件（相对工作区），tried 是探测过的候选（进提示语）
-     * @param sc - 已绑定会话的 workspaceFiles（scopedWf 的产物；理由同 locateDataRoot）
-     */
-    async function locateViewPath(sc, sessionId) {
-      const defaultRoot = '.sanji' // 引擎的 DATA_ROOT_DIR 默认值（改这里要同步 core/src/infra/paths.ts）
-      const tried = [defaultRoot + '/view.json']
-      if (!sc || typeof sc.list !== 'function') return { path: VIEW_FILE, tried: tried }
-
-      // ① 默认根直接命中？
+    async function ledgerRoot(sc, path) {
       try {
-        const ctl = typeof AbortController === 'function' ? new AbortController() : undefined
-        const raw = await sc.list(defaultRoot, ctl ? ctl.signal : undefined)
-        const entries = unwrapEntries(raw)
-        if (entries !== null && entries.some(function (e) { return e.name === 'view.json' })) {
-          return { path: defaultRoot + '/view.json', tried: tried }
-        }
+        return await ledgerDirectory(sc, path)
       } catch (e) {
-        /* 默认根不存在 ⇒ 继续探测 */
+        const reason = String(e?.code || e?.message || e)
+        if (!/^(?:ENOENT|(?:workspace-file\/)?not-found)(?:$|[:\s])/i.test(reason)) throw e
+        return { path, entries: [], truncated: false }
       }
-
-      // ② 列工作区根，找点前缀目录里的 view.json
-      try {
-        const ctl = typeof AbortController === 'function' ? new AbortController() : undefined
-        const raw = await sc.list('.', ctl ? ctl.signal : undefined)
-        const entries = unwrapEntries(raw)
-        if (entries !== null) {
-          for (let i = 0; i < entries.length; i++) {
-            const e = entries[i]
-            if (!e || e.type !== 'directory') continue
-            const name = String(e.name)
-            // 只试点前缀目录（数据根是点前缀；`node_modules` 那种不必试）
-            if (name.charAt(0) !== '.' || name === '.' || name === '..') continue
-            const candidate = name + '/view.json'
-            if (tried.indexOf(candidate) < 0) tried.push(candidate)
-            try {
-              const ctl2 = typeof AbortController === 'function' ? new AbortController() : undefined
-              const raw2 = await sc.list(name, ctl2 ? ctl2.signal : undefined)
-              const es2 = unwrapEntries(raw2)
-              if (es2 !== null && es2.some(function (x) { return x.name === 'view.json' })) {
-                return { path: candidate, tried: tried }
-              }
-            } catch (e2) {
-              /* 这个目录读不了 ⇒ 试下一个 */
-            }
-          }
-        }
-      } catch (e) {
-        /* 列不了根 ⇒ 退回默认 */
-      }
-
-      // ③ 都没找到 ⇒ 用默认路径读（让上面的读取逻辑给出那个"还没有快照"的提示）
-      return { path: VIEW_FILE, tried: tried }
     }
 
     function routingFields(raw) {
@@ -767,13 +661,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    async function readLedgerModel(ctx, sessionId, root, named) {
-      const wf = ctx.remote && ctx.remote.workspaceFiles
-      if (!wf || typeof wf.list !== 'function' || typeof wf.read !== 'function') {
-        return { error: 'ledger: remote.workspaceFiles 缺 list/read' }
-      }
-      // 同上：形状只在这里定一次（第 1 参是 SessionId 字符串，不是对象）
-      const sc = scopedWf(wf, sessionId)
+    async function readLedgerModel(sc, root, named) {
       let skipped = root.truncated ? 1 : 0
       const ls = async function (p) {
         try {
@@ -791,8 +679,7 @@ window.__ModuleLoader__.load({
           let text = ''
           let offset = 1
           for (let page = 0; page < MAX_PAGES; page++) {
-            const ctl = typeof AbortController === 'function' ? new AbortController() : undefined
-            const raw = await sc.read(p, { offset: offset }, ctl ? ctl.signal : undefined)
+            const raw = await sc.read(p, { offset })
             if (raw && raw.ok === false) return null
             const body = raw && raw.ok === true && raw.value ? raw.value : raw
             if (!body || typeof body.text !== 'string') return null
@@ -887,10 +774,10 @@ window.__ModuleLoader__.load({
       return parts.length && parts.every(p => p && p !== '..' && !/[. ]$/.test(p) && !reserved.test(p)) ? parts : null
     }
 
-    async function isReaderDirectory(ns, sessionId, path, signal) {
-      if (path === '.' || typeof ns.stat !== 'function') return true
+    async function isReaderDirectory(sc, path, signal) {
+      if (path === '.' || typeof sc.stat !== 'function') return true
       // list 会把目录链接报告成 directory；stat 拒绝非文件时才能区分真实目录和链接。
-      const result = await ns.stat(sessionId, path, signal)
+      const result = await sc.stat(path, signal)
       const error = result && result.ok === false && result.error
       return !!error && error.code === 'workspace-file/not-regular-file' && error.details && error.details.kind === 'directory'
     }
@@ -902,7 +789,7 @@ window.__ModuleLoader__.load({
 
     const READER_LINES = 160
 
-    async function readMaterials(ctx, sessionId, root, entity, named, signal) {
+    async function readMaterials(ctx, sessionId, root, entity, named, signal, workspace) {
       const { ns } = namespaceOf(ctx)
       const match = /^(\d{4})(\d{2})(\d{2})-\d+$/.exec(entity.id)
       if (!sessionId || !match || !ns || typeof ns.list !== 'function') throw Error()
@@ -918,15 +805,16 @@ window.__ModuleLoader__.load({
       for (const [path, kind] of [['docs/INDEX.md', 'docs'], ['research/INDEX.md', 'research']]) {
         if (!candidates.has(path)) candidates.set(path, kind)
       }
-      const sc = scopedWf(ns, sessionId)
+      const sc = scopedWf(ns, sessionId, workspace)
       const listed = new Map()
       function list(path) {
         if (!listed.has(path)) listed.set(path, (async () => {
-          if (signal?.aborted || !await isReaderDirectory(ns, sessionId, path, signal)) return null
+          if (signal?.aborted || !await isReaderDirectory(sc, path, signal)) return null
           const raw = await sc.list(path, signal)
           const entries = unwrapEntries(raw)
           const body = raw && raw.ok === true ? raw.value : raw
-          if (!entries || raw.ok === false || (body.path && body.path !== path)) return null
+          // list.path 相对授权根，路径拼接始终以本次请求的目录为准。
+          if (!entries || raw.ok === false) return null
           const children = entries.filter(readerChild)
           return { entries: children, truncated: body.truncated === true || children.length < entries.length }
         })().catch(() => null))
@@ -957,7 +845,7 @@ window.__ModuleLoader__.load({
         if (!address) throw Error()
         const parts = address.split('/')
         for (let i = 1; i < parts.length; i++) {
-          if (request.aborted || !await isReaderDirectory(ns, sessionId, parts.slice(0, i).join('/'), request)) throw Error()
+          if (request.aborted || !await isReaderDirectory(sc, parts.slice(0, i).join('/'), request)) throw Error()
         }
         const raw = await sc.read(address, { offset, limit: READER_LINES }, request)
         if (raw?.ok === false) throw raw.error
@@ -1029,19 +917,15 @@ window.__ModuleLoader__.load({
       return out
     }
 
-    /**
-     * 在右侧栏打开一个文件（A2-b）
-     * 地址格式：dsh-resource://file/session/<sessionId>/<相对路径>
-     * 宿主对非 dsh-resource:// 地址或无人认领的地址会 throw ⇒ 这里必须 catch 并给人话，否则一个点错的文件会把整个面板打成空白
-     */
-    function openInSidebar(ctx, sessionId, relPath, t) {
+    function openInSidebar(ctx, sessionId, relPath, t, workspace) {
       try {
         const svc = ctx.sidebarRight
         if (!svc || typeof svc.openResource !== 'function') return t('handoff.unavailable')
-        const parts = safeParts(relPath)
-        if (!sessionId || !parts) return t('detail.openFail')
-        const encoded = parts.map(encodeURIComponent).join('/')
-        const opened = svc.openResource(RESOURCE + encodeURIComponent(sessionId) + '/' + encoded)
+        if (!sessionId || relPath === '.') return t('detail.openFail')
+        const { path, hostId } = locationOf(workspace, relPath)
+        const encode = part => encodeURIComponent(part).replace(/%3A/gi, ':')
+        const query = hostId ? '?host=' + encodeURIComponent(hostId) : ''
+        const opened = svc.openResource(RESOURCE + encode(sessionId) + '/' + path.split('/').map(encode).join('/') + query)
         const outcome = value => value && value.ok === false ? t('detail.openFail') : null
         return opened && typeof opened.then === 'function' ? Promise.resolve(opened).then(outcome, () => t('detail.openFail')) : outcome(opened)
       } catch (e) {
@@ -2119,9 +2003,6 @@ window.__ModuleLoader__.load({
         [rows, grouped],
       )
 
-      // 删一个消费者时，顺手查它的上游有没有变成孤儿；死变量不报错、不影响行为，只在读代码时让人以为"这个值还有人在用"
-      // VIEW_PATH 现在只剩探测起点一个消费者（locateViewPath 的 tried），watchView 改成用调用方传进来的实际数据根了 —— 别再把它写回订阅路径
-
       /**
        * 详情贴着它自己的卡片渲染 —— 不是整个看板的最后一个兄弟节点
        *
@@ -2154,7 +2035,7 @@ window.__ModuleLoader__.load({
       }
       const empty = rows.length === 0
       const feedback = empty
-        ? t(all.length ? 'panel.emptyFiltered' : skipped ? 'discovery.unreadable' : 'panel.empty')
+        ? t(all.length ? 'panel.emptyFiltered' : skipped ? 'discovery.unreadable' : props.named ? 'panel.emptyNamed' : 'panel.empty')
         : finding ? t('discovery.count').replace('{n}', String(rows.length)) : ''
       const selectStyle = {
         height: 28, minWidth: 0, maxWidth: '100%', padding: '0 6px', fontSize: 12, cursor: 'pointer',
@@ -2525,7 +2406,9 @@ window.__ModuleLoader__.load({
     /** 面板外壳：读数据 + 刷新 + 自动订阅。 */
     function EntitiesBody(props) {
       const [named, setNamed] = React.useState(false)
-      return h(EntityBrowser, { ...props, key: String(props.sessionId || '') + (named ? '/named' : '/current'), named, toggle: () => setNamed(!named) })
+      const { workspace, sessionId } = props
+      const key = JSON.stringify([sessionId, workspace?.cwd, workspace?.hostId, workspace?.dataRoot, named])
+      return h(EntityBrowser, { ...props, key, named, toggle: () => setNamed(!named) })
     }
 
     function EntityBrowser(props) {
@@ -2534,85 +2417,70 @@ window.__ModuleLoader__.load({
       const [sessionTimes, setSessionTimes] = React.useState(new Map())
       const [auto, setAuto] = React.useState(true)
 
-      /**
-       * 把整个 inject 面放进 ref 是为了不每次渲染重订订阅
-       *
-       * 宿主的 slots.register(..., Body) 里 inject 是工厂，由渲染器每次渲染重新调用 ⇒ 每次渲染拿到的 props 都是新对象
-       * effect 依赖数组里写 props（甚至 [run]，而 run 依赖 [props]）⇒ 每次渲染都退订再重订（连渲染 5 次 = 订阅 6 次、退订 5 次），watchView 里那个 changes 流每次都被 ctl.abort() ⇒ 流被反复掐断，自动刷新很难活到收到第一帧
-       * ⇒ 把面存进 ref：ref 每次渲染更新但身份不变，effect 不会因为"面是新对象"而重跑；依赖数组里必须去掉 props
-       */
       const faceRef = React.useRef(props)
       faceRef.current = props
+      const queue = React.useRef({ subscribing: true, active: null, timer: null, rerun: false }).current
 
-      const run = React.useCallback(function () {
-        setState(function (prev) {
-          return prev && prev.status === 'ok' ? prev : { status: 'loading' }
-        })
-        Promise.resolve()
-          .then(function () {
-            return faceRef.current.load(faceRef.current.named)
-          })
-          .then(function (r) {
-            if (r && r.model) {
-              // dataRoot 一并存下来，「打开文件」拼地址前缀要用它；它跟着这一次读取的结果走，不另存一份模块级副本（两份状态迟早对不上）
-              // skipped 必须带上，它是"读到了，但跳过了几份坏账本"的唯一信号
-              setState({
-                status: 'ok',
-                model: r.model,
-                dataRoot: r.dataRoot || '',
-                skipped: typeof r.skipped === 'number' ? r.skipped : 0,
-              })
-              // 顺手查会话时间（DSH 是权威来源；永不抛）
-              // 加 typeof 守卫：sessionTimes 是面里的函数，面坏掉时不该把整条链打断（本文件纪律：绝不 throw ⇒ 面板不许因为一个可选列而空白）
-              const st = faceRef.current.sessionTimes
-              if (typeof st !== 'function') return undefined
-              const ids = (r.model.entities || []).map((e) => e.sessionId).filter(Boolean)
-              return st(ids).then(function (m) {
-                setSessionTimes(m || new Map())
-              })
-            }
-            setState({ status: 'error', error: (r && r.error) || 'error' })
-            return undefined
-          })
-          .catch(function (e) {
-            setState({ status: 'error', error: e && e.message ? String(e.message) : String(e) })
-          })
-        // 依赖空数组：run 只用 ref 里的东西 ⇒ 身份稳定，下面两个 effect 不会因为"面是新对象"而反复重跑
-      }, [])
+      const run = React.useCallback(async function scan() {
+        clearTimeout(queue.timer)
+        queue.rerun = false
+        queue.active?.abort()
+        const ctl = new AbortController()
+        queue.active = ctl
+        const face = faceRef.current
+        setState(prev => prev.status === 'ok' ? prev : { status: 'loading' })
+        try {
+          const r = await face.load(face.named, ctl.signal, queue.subscribing)
+          if (ctl.signal.aborted) return
+          if (!r?.model) {
+            setState({ status: 'error', error: r?.error || 'error' })
+            return
+          }
+          setState({ status: 'ok', model: r.model, dataRoot: r.dataRoot || '', skipped: r.skipped || 0, version: r.version })
+          if (typeof face.sessionTimes === 'function') {
+            const ids = (r.model.entities || []).map(e => e.sessionId).filter(Boolean)
+            const times = await face.sessionTimes(ids)
+            if (!ctl.signal.aborted) setSessionTimes(times || new Map())
+          }
+        } catch (e) {
+          if (!ctl.signal.aborted) setState({ status: 'error', error: e?.message || String(e) })
+        } finally {
+          if (queue.active === ctl) {
+            queue.active = null
+            if (queue.rerun) scan()
+          }
+        }
+      }, [queue])
 
-      // 首次读 + 会话变了要重读（sessionId 是真的该触发重跑的东西）
-      React.useEffect(
-        function () {
-          run()
-        },
-        [run, props.sessionId],
-      )
+      React.useEffect(() => {
+        run()
+        return () => queue.active?.abort()
+      }, [run, queue])
 
-      // 自动刷新（A6）：订阅 changes 流；失败/不支持则退回轮询兜底
-      // 依赖数组里绝不能有 props（每次渲染都是新对象 ⇒ 反复退订重订，把 changes 流反复掐断）
-      /**
-       * 订阅 effect
-       * 依赖数组里绝不能有 props（每次渲染都是新对象 ⇒ 反复退订重订，把 changes 流反复掐断）
-       *
-       * 首次读取还没回来时不订阅（state.status !== 'ok' 就 return）：state.dataRoot 挂载时是 undefined，读回来才变成真值；要是那时就订阅会盯在默认根，读完再重订一次 ⇒ 挂载时订阅 2 次、退订 1 次，而且第一次订阅期间若有帧到达会读到另一个根的数据
-       * ⇒ 等拿到根再订，全流程只订一次
-       * 代价：读回来之前不自动刷新，那一瞬间用户本来也还没看到数据
-       */
-      React.useEffect(
-        function () {
-          if (!auto) return undefined
-          // 根还没有（首次读未完成）⇒ 先不订，等 state.dataRoot 到位
-          if (state.status !== 'ok') return undefined
-          const w = faceRef.current.watch
-          if (typeof w !== 'function') return undefined
-          // 第 2 参必须是本次实际读数据的根（state.dataRoot 由 readView 交出）
-          // 不传的话 watchView 会退回默认根 ⇒ 数据根被配成别的值时订阅盯的是一个不存在的路径 ⇒ 开关显示"开"，实际零次刷新
-          return w(run, state.dataRoot)
-        },
-        [auto, run, props.sessionId, state.dataRoot, state.status],
-      )
+      React.useEffect(() => {
+        const watch = faceRef.current.watch
+        if (!auto || state.status !== 'ok' || typeof watch !== 'function') return
+        queue.subscribing = false
+        const dispose = watch(() => {
+          clearTimeout(queue.timer)
+          queue.rerun = false
+          queue.timer = setTimeout(() => {
+            if (queue.active) queue.rerun = true
+            else run()
+          }, 400)
+        }, state.dataRoot, state.version)
+        return () => {
+          dispose?.()
+          clearTimeout(queue.timer)
+          queue.rerun = false
+          queue.subscribing = true
+        }
+      }, [auto, run, queue, state.dataRoot, state.status])
 
       const model = state.model
+      const workspace = props.workspace
+      const directory = workspace?.cwd.replace(/\/+$/, '').split('/').pop() || '/'
+      const label = workspace?.hostId ? workspace.hostId + ' · ' + directory : directory
       // 「读到了，但跳过了几份坏账本」——空态要用它跟"真的是空的"分开
       const skipped = typeof state.skipped === 'number' ? state.skipped : 0
       const counts = (model && model.counts) || { total: 0, active: 0, closed: 0 }
@@ -2659,6 +2527,11 @@ window.__ModuleLoader__.load({
             'span',
             // tab 没有标题行 ⇒ 把"在读哪个快照"挂在统计行的 title 上（悬停可见，不丢信息、不占窄栏宽度）
             { title: t('panel.subtitle'), style: { color: token('label-secondary'), flex: 1, minWidth: 0, fontSize: 12 } },
+            workspace ? h('strong', {
+              'data-sanji-workspace': '',
+              title: locationOf(workspace, workspace.dataRoot).path,
+              style: { display: 'block', color: token('label-primary'), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+            }, t('panel.workspace') + ' · ' + label) : null,
             headText,
             h('small', { style: { display: 'block', overflowWrap: 'anywhere', fontSize: 11 }, 'data-sanji-version': sanjiVersion }, 'Sanji ' + sanjiVersion),
           ),
@@ -2710,7 +2583,7 @@ window.__ModuleLoader__.load({
     function EntitiesTab(props) {
       const t = translator(props)
       const sessionId = props.sessionId ?? props.readerSessionId
-      const load = React.useCallback(named => named ? props.readView('named') : props.readView(), [props])
+      const workspace = useWorkspace(props.useProjection)
       return h(
         'div',
         {
@@ -2730,13 +2603,12 @@ window.__ModuleLoader__.load({
         },
         // toolbar（自动刷新 / 刷新）留在正文顶部 —— 框架的 tab 条不做业务控件
         h(EntitiesBody, {
-          sessionId: sessionId,
-          load: load,
-          t: t,
+          sessionId, workspace, t,
+          load: (named, signal, subscribing) => props.readView(named ? 'named' : undefined, workspace, signal, subscribing),
           sessionTimes: props.sessionTimes,
-          watch: props.watch,
-          lookup: props.lookup,
-          openFile: props.openFile,
+          watch: (onChange, root, version) => props.watch(onChange, root, workspace, version),
+          lookup: (root, e, named, signal) => props.lookup(root, e, named, signal, workspace),
+          openFile: path => props.openFile(path, t, workspace),
         }),
       )
     }
@@ -2753,8 +2625,7 @@ window.__ModuleLoader__.load({
       return function EntitiesView(props) {
         const t = translator(props)
         const sid = props.sessionId === undefined || props.sessionId === null ? null : String(props.sessionId)
-        // 与 tab 那条 actions.dataSource 同款：给对比验收一个合法入口选数据源
-        // 生产路径不传 ⇒ undefined ⇒ readView 走 DATA_SOURCE（默认 ledger）
+        const workspace = useWorkspace(props.useProjection)
         const source =
           props.dataSource === 'snapshot' || props.dataSource === 'ledger' ? props.dataSource : undefined
         return h(
@@ -2773,36 +2644,25 @@ window.__ModuleLoader__.load({
             },
           },
           h(EntitiesBody, {
-            sessionId: sid,
-            wide: true,
-            t: t,
-            lookup: (root, e, named, signal) => readMaterials(ctx, sid, root, e, named, signal),
-            openFile: path => openInSidebar(ctx, sid, path, t),
-            load: function (named) {
-              return readView(ctx, sid, named ? 'named' : source)
-            },
-            sessionTimes: function (ids) {
-              return readSessionTimes(ctx, ids)
-            },
-            watch: function (onChange, dataRoot) {
-              return watchView(sid, onChange, dataRoot)
-            },
+            sessionId: sid, workspace, wide: true, t,
+            lookup: (root, e, named, signal) => readMaterials(ctx, sid, root, e, named, signal, workspace),
+            openFile: path => openInSidebar(ctx, sid, path, t, workspace),
+            load: (named, signal, subscribing) => readView(ctx, sid, named ? 'named' : source, workspace, signal, subscribing),
+            sessionTimes: ids => readSessionTimes(ctx, ids),
+            watch: (onChange, root, version) => watchView(sid, onChange, root, workspace, version),
           }),
         )
       }
     }
 
     return {
-      // 声明一个不存在的服务会让插件一直 pending（条目整体消失，静默的）
-      // remote.workspaceFiles 要和父级 remote 一起声明；sidebarRight 是"打开文件"那条路；受限 ctx 访问未声明的服务当场抛，被 try/catch 吞掉 ⇒ 字典从没注册成功
-      // remote.session 是同一个坑的第三处：readSessionTimes 读的就是 ctx.remote.session，没在 inject 里 ⇒ 访问当场抛 ⇒ 被该函数的 try/catch 吞掉 ⇒ 「最近会话时间」那一列恒为 —，而面板不报任何错
-      // 判据：5 个客户端插件各自都显式声明了 'remote.session' ⇒ 父级 remote 不蕴含点号路径，两者都要声明
+      // 服务以冒号注册，客户端调用仍使用 ctx.remote.workspaceFiles。
       inject: [
         'slots',
         'locale',
         'remote',
-        'remote.workspaceFiles',
-        'remote.session',
+        'remote:workspaceFiles',
+        'remote:session',
         'sidebarRight',
         // tab 类型注册表（两阶段注册的第①阶段用它）
         'sidebarRightTabs',
@@ -2822,50 +2682,39 @@ window.__ModuleLoader__.load({
         // 悬停 / 焦点态的样式：注册时注入一次（它不随任何一次渲染变化，不必放进 effect）
         ensureStyle()
 
-        /**
-         * 订阅快照变化（A6），尽力而为：拿不到流就返回 no-op，由手点「刷新」兜底 —— 绝不 throw（客户端抛错会让槽条目判废）
-         *
-         * @param sessionId 会话 id（changes 的第 1 参，字符串）
-         * @param onChange  收到一帧就调它
-         * @param dataRoot  本次实际读数据的那个根（readView 的 dataRoot），省略时退回默认根 —— 但那只在数据根是默认值时才对
-         *
-         * watchView 必须由调用方传路径：订阅写死的 VIEW_PATH（.sanji/view.json）而读路径走 locateDataRoot 探测出来的根，两者不是同一个值
-         * 数据根配成 .myroot 时，订阅盯的是一个不存在的路径 ⇒ 流永远不收帧 ⇒ 界面写「自动刷新：开」，实际零次刷新
-         */
-        function watchView(sessionId, onChange, dataRoot) {
-          try {
-            const picked = namespaceOf(ctx)
-            const wf = picked.ns
-            const changes = wf && wf.changes
-            if (!wf || typeof changes !== 'function') return function () {}
-            const ctl = typeof AbortController === 'function' ? new AbortController() : undefined
-            // 第 1 参是 SessionId 字符串，不是 { sessionId, path } 对象；不能传对象（那是把宿主面的形状抄到客户端调用上），它不抛，只是订阅永远收不到东西 ⇒ "自动刷新没反应"
-            // 详见 scopedWf
-            const watchPath = (dataRoot || DEFAULT_ROOT) + '/' + VIEW_FILE
-            const iter = scopedWf(wf, sessionId).changes(watchPath, ctl ? ctl.signal : undefined)
-            if (!iter || typeof iter[Symbol.asyncIterator] !== 'function') return function () {}
-            let stopped = false
-            ;(async function pump() {
-              try {
-                for await (const frame of iter) {
-                  if (stopped) break
-                  void frame
-                  onChange()
+        function watchView(sessionId, onChange, dataRoot, workspace, version) {
+          const { ns } = namespaceOf(ctx)
+          if (!sessionId || !workspace || !ns) return () => {}
+          const ctl = new AbortController()
+          let timer
+          const poll = async () => {
+            if (ctl.signal.aborted) return
+            await onChange()
+            if (!ctl.signal.aborted) timer = setTimeout(poll, 15000)
+          }
+          async function pump() {
+            try {
+              const sc = scopedWf(ns, sessionId, workspace)
+              const path = (dataRoot || workspace.dataRoot || DEFAULT_ROOT) + '/' + VIEW_FILE
+              for await (const frame of sc.changes(path, ctl.signal)) {
+                if (ctl.signal.aborted) return
+                if (frame?.ok === false) break
+                if ((frame?.value ?? frame)?.kind === 'ready') {
+                  // 只补扫首次读取与监听就绪之间错过的写入。
+                  const current = await viewVersion(sc, path, ctl.signal)
+                  if (ctl.signal.aborted || (current !== undefined && current === version)) continue
+                  version = current
                 }
-              } catch (e) {
-                /* 流断了就退回手点 —— 不刷屏、不抛 */
+                onChange()
               }
-            })()
-            return function () {
-              stopped = true
-              try {
-                if (ctl) ctl.abort()
-              } catch (e) {
-                /* ignore */
-              }
-            }
-          } catch (e) {
-            return function () {}
+            } catch {}
+            if (!ctl.signal.aborted) timer = setTimeout(poll, 15000)
+          }
+          if (typeof ns.changes === 'function') pump()
+          else timer = setTimeout(poll, 15000)
+          return () => {
+            ctl.abort()
+            clearTimeout(timer)
           }
         }
 
@@ -2920,41 +2769,17 @@ window.__ModuleLoader__.load({
               // README 原文：「id 同时也是该类型正文与标题注册时用的 key」
               key: TAB_ID,
               locale: NS,
-              /**
-               * inject 工厂的签名是 (sessionId, actions) => face（活样板 sidebar-files 的 filesFace 就是这个形状）
-               * 主要用 sessionId —— 它让读写都绑死在这一个会话上，不依赖那个会漂的模块级 shared.sessionId
-               * actions 是宿主本来就传的第二个参数（活样板用它拿 setTitle 之类）；这里只用它读一个可选的 dataSource，给测试一个合法的入口去选数据源（对比验收要同时调两条路）
-               * 生产路径不传它 ⇒ 走 DATA_SOURCE 常量
-               * 不从 ctx 上读配置：受限 ctx 下访问未声明的服务是当场抛，而那个抛会被吞掉 ⇒ 静默失败（详见 DATA_SOURCE 的说明）
-               */
-              inject: function (sessionId, actions) {
-                const sid = sessionId === undefined || sessionId === null ? null : String(sessionId)
-                const picked = actions && typeof actions === 'object' ? actions.dataSource : undefined
+              inject(sessionId, actions) {
+                const sid = sessionId == null ? null : String(sessionId)
+                const picked = actions?.dataSource
                 const source = picked === 'snapshot' || picked === 'ledger' ? picked : undefined
                 return {
-                  /**
-                   * 第一个形参是 source（数据源），不是会话 id（那在闭包里）；传 sessionId 进去会静默回退到快照
-                   */
-                  readView: function (override) {
-                    return readView(ctx, sid, override || source)
-                  },
-                  sessionTimes: function (ids) {
-                    return readSessionTimes(ctx, ids)
-                  },
-                  // 这里不提供 dataSource()：它零消费者，且面板底部并不显示数据来源
-                  /**
-                   * 第 2 参 dataRoot 是本次实际读数据的那个根（readView 已经交出来了）
-                   * 必须传：watchView 内部若用写死的 VIEW_PATH（.sanji/view.json），而读路径走 locateDataRoot 探测出来的根，两者不是同一个值
-                   * 数据根被配成 .myroot 时，订阅盯的是一个不存在的路径 ⇒ 流永远不收帧 ⇒ 开关显示「自动刷新：开」，实际零次刷新
-                   */
-                  watch: function (onChange, dataRoot) {
-                    return watchView(sid, onChange, dataRoot)
-                  },
-                  lookup: (root, e, named, signal) => readMaterials(ctx, sid, root, e, named, signal),
                   readerSessionId: sid,
-                  openFile: function (relPath, t) {
-                    return openInSidebar(ctx, sid, relPath, t || translator(null))
-                  },
+                  readView: (override, workspace, signal, subscribing) => readView(ctx, sid, override || source, workspace, signal, subscribing),
+                  sessionTimes: ids => readSessionTimes(ctx, ids),
+                  watch: (onChange, root, workspace, version) => watchView(sid, onChange, root, workspace, version),
+                  lookup: (root, e, named, signal, workspace) => readMaterials(ctx, sid, root, e, named, signal, workspace),
+                  openFile: (path, t, workspace) => openInSidebar(ctx, sid, path, t || translator(null), workspace),
                 }
               },
             },

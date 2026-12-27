@@ -1,3 +1,4 @@
+import { relative, withWorkspace, workspace } from './workspace.ts'
 // tests/client.test.ts —— 客户端半边的契约测试，不需要浏览器
 //
 // 客户端插件的失败方式大多是静默的：注册 key 拼错、inject 名单缺一项、
@@ -108,8 +109,8 @@ const findReg = (regs: Reg[], key: string): Reg | undefined =>
  * sidebar.right.pane.tab 的 inject 是 (sessionId, actions) => face，正本是 sidebar-files 的 filesFace
  * 顶栏那个槽的 inject 不收参数，多传一个参数给不收参数的函数是无害的
  */
-function face(reg: Reg, sessionId?: string): Record<string, any> {
-  return (reg.opts!.inject as (sid?: string, actions?: unknown) => Record<string, any>)(sessionId)
+function face(reg: Reg, sessionId?: string, active = workspace): Record<string, any> {
+  return withWorkspace((reg.opts!.inject as (sid?: string, actions?: unknown) => Record<string, any>)(sessionId), active)
 }
 
 const HEADER_SLOT = 'conversation.session.header.utilities'
@@ -138,7 +139,7 @@ test('⭐⭐ inject 必须覆盖【代码里真正访问的】每个服务（不
   // 它的契约是永不抛、拿不到就返回空表，于是最近会话时间那一列恒为 —，面板不报任何错
   // 要从代码里把真正访问的点号路径抠出来，逐个要求在 inject 里
   // 这样代码用了但没声明会红，声明了但没用也能看出来，见下面的反向断言
-  // 宿主 5 个客户端插件各自都显式声明 'remote.session'
+  // 宿主 5 个客户端插件各自都显式声明 'remote:session'
   // 父级 remote 不蕴含点号路径，两者都要声明，正本见 ui/README.md 坑二
   const src = clientSrc // 本文件顶部已读入 client.js 的全文
   const code = src
@@ -187,7 +188,7 @@ test('⭐⭐ inject 必须覆盖【代码里真正访问的】每个服务（不
   for (const svc of accessed) {
     const parts = svc.split('.')
     for (let i = 1; i <= parts.length; i++) {
-      const prefix = parts.slice(0, i).join('.')
+      const prefix = parts.slice(0, i).join(':')
       if (!declared.has(prefix)) missing.push(svc + '  （缺 ' + prefix + '）')
     }
   }
@@ -200,7 +201,7 @@ test('⭐⭐ inject 必须覆盖【代码里真正访问的】每个服务（不
   )
 
   // ② 反向：清单里必须有这几项，它们是已知必需，防止被误删
-  for (const must of ['slots', 'locale', 'remote', 'remote.workspaceFiles', 'remote.session', 'sidebarRight']) {
+  for (const must of ['slots', 'locale', 'remote', 'remote:workspaceFiles', 'remote:session', 'sidebarRight']) {
     assert.ok(declared.has(must), 'inject 少了必需的 ' + must)
   }
 })
@@ -353,6 +354,7 @@ test('⭐ 数据路径：ctx.remote.workspaceFiles.read(...) 取快照并解析�
   assert.equal(r.model?.counts?.total, 9, '应当解析出 counts.total（否则弹窗永远是空的）')
   assert.equal(calls.length, 1)
   assert.equal(calls[0][0], 'session-abc', '第一个参数是会话 id')
+  assert.deepEqual(calls[0][1], { path: 'C:/project/.sanji/view.json' })
   assert.deepEqual(
     calls[0][2],
     { offset: 1 },
@@ -399,10 +401,10 @@ test('快照不止一页时接着读（按 **行** 分页，拼回完整 JSON）
   assert.equal(r.model?.counts?.total, 9, '多页要拼回完整 JSON：' + JSON.stringify(r.error))
 })
 
-test('兜底取法也对：remote 面拿不到时退到 ctx.get("remote.workspaceFiles")', async () => {
+test('兜底取法也对：remote 面拿不到时退到 ctx.get("remote:workspaceFiles")', async () => {
   const ns = { read: async () => ({ ok: true, value: { offset: 1, lines: 1, eof: true, text: SNAPSHOT } }) }
   const regs = captureRegistrations(def.factory(() => fakeReact), {
-    getImpl: (name: string) => (name === 'remote.workspaceFiles' ? ns : undefined),
+    getImpl: (name: string) => (name === 'remote:workspaceFiles' ? ns : undefined),
   })
   const tab = face(findReg(regs, TAB_SLOT)!, 'session-abc')
   const r = (await tab.readView('snapshot')) as { model?: { counts?: Record<string, unknown> } }
@@ -414,7 +416,7 @@ test('兜底取法也对：remote 面拿不到时退到 ctx.get("remote.workspac
 test('页里少了 `lines`（契约被违反）也不许把内容丢掉或死循环', async () => {
   const ns = { read: async () => ({ ok: true, value: { text: SNAPSHOT } }) }
   const regs = captureRegistrations(def.factory(() => fakeReact), {
-    getImpl: (name: string) => (name === 'remote.workspaceFiles' ? ns : undefined),
+    getImpl: (name: string) => (name === 'remote:workspaceFiles' ? ns : undefined),
   })
   const tab = face(findReg(regs, TAB_SLOT)!, 'session-abc')
   const r = (await tab.readView('snapshot')) as { model?: { counts?: { total?: number } }; error?: string }
@@ -605,52 +607,21 @@ test('快照还不存在（信封里的 error / 抛出来的 error 都算）⇒ 
   assert.match(String(b.error), /写一次|数据根目录/, '抛出的错误也要说下一步：' + String(b.error))
 })
 
-test('⭐ P5-3：数据根不是 .sanji 时，面板要能【探测到】它（不再写死路径）', async () => {
-  // 面板必须先列工作区根、找到哪个点前缀目录里有 view.json，然后去读那一个
-  // 若把 const VIEW_PATH = '.sanji/view.json' 硬编码，配成 .myroot 时永远读不到
-  // 且提示语会把用户指向再写一次账本
-  const readPaths: string[] = []
-  const listed: string[] = []
-  const registrations = captureRegistrations(def.factory(() => fakeReact), {
-    remote: {
-      workspaceFiles: {
-        // `list` 的稳定契约：`{ path, entries: [{name, type}], truncated }`
-        list: async (_scope: unknown, p: string) => {
-          listed.push(p)
-          if (p === '.sanji') return { entries: [] } // 默认根里没有 view.json
-          if (p === '.') {
-            return {
-              entries: [
-                { name: '.myroot', type: 'directory' },
-                { name: 'node_modules', type: 'directory' },
-                { name: 'src', type: 'directory' },
-                { name: 'package.json', type: 'file' },
-              ],
-            }
-          }
-          if (p === '.myroot') return { entries: [{ name: 'view.json', type: 'file' }] }
-          return { entries: [] }
-        },
-        read: async (_s: string, p: string) => {
-          readPaths.push(p)
-          return { ok: true, value: { text: '{"entities":[],"edges":[],"counts":{"total":0,"active":0,"closed":0,"edges":0}}', eof: true, lines: 1, offset: 1 } }
-        },
-      },
+test('快照只读配置的根，不扫描无关目录', async () => {
+  const calls: string[] = []
+  const workspaceFiles = {
+    list: async () => { calls.push('list') },
+    read: async (_: string, location: { path: string }) => {
+      calls.push(relative(location))
+      return { ok: true, value: { text: SNAPSHOT, eof: true } }
     },
-  })
-  const r = (await face(findReg(registrations, TAB_SLOT)!, 'session-abc').readView('session-abc')) as {
-    model?: unknown
-    error?: string
   }
-  assert.equal(r.error, undefined, '探测到 .myroot 之后应当读成功：' + String(r.error))
-  assert.ok(r.model, '应当解析出 model')
-  assert.ok(
-    readPaths.includes('.myroot/view.json'),
-    `实际读的路径是 ${readPaths.join(', ')} —— 必须是探测到的 .myroot/view.json，不是写死的 .sanji/view.json`,
-  )
-  assert.equal(readPaths.includes('.sanji/view.json'), false, '默认根里没有它 ⇒ 不该去读那个不存在的路径')
-  assert.ok(listed.includes('.'), '探测的第一步是列工作区根')
-  assert.equal(listed.includes('node_modules'), false, '只试点前缀目录 —— 不该去列 node_modules')
+  const regs = captureRegistrations(def.factory(() => fakeReact), { remote: { workspaceFiles } })
+  const tab = face(findReg(regs, TAB_SLOT)!, 'session-abc', { ...workspace, dataRoot: '.myroot' })
+  const r = await tab.readView('snapshot')
+  assert.ok(r.model)
+  assert.equal(r.dataRoot, '.myroot')
+  assert.deepEqual(calls, ['.myroot/view.json'])
 })
 
 test('⭐ P5-3：UI 里的数据根默认值必须与引擎的 `DATA_ROOT_DIR` 一致（两份真相会漂）', () => {
@@ -690,7 +661,7 @@ test('⭐ P5-3：UI 里不许再出现"写死的快照完整路径"（那是已�
   assert.doesNotMatch(
     code,
     /['"]\.sanji\/view\.json['"]/,
-    'client.js 的【代码】里又出现了写死的 `.sanji/view.json` —— 数据根是可配置的，必须走 locateViewPath',
+    'client.js 的【代码】里又出现了写死的 `.sanji/view.json` —— 数据根是可配置的，必须读取工作区投影',
   )
 })
 
@@ -738,7 +709,7 @@ function b5ctx(opened: string[], opts: { throwOn?: RegExp } = {}) {
   }
 }
 
-test('⭐⭐ B5：数据层 openFile(relPath) → `openResource` 的地址形状必须对（`dsh-resource://file/session/<sid>/<relpath>`）', () => {
+test('⭐⭐ B5：数据层 openFile(relPath) → `openResource` 的地址形状必须对（`dsh-resource://file/session/<sid>/<absolute-path>`）', () => {
   // 数据层保留的动作就是拼这个地址
   // 拼错的后果不是抛错，而是宿主那边文件不存在，是静默的
   const opened: string[] = []
@@ -758,11 +729,11 @@ test('⭐⭐ B5：数据层 openFile(relPath) → `openResource` 的地址形状
     // 断言要刻意把编码写出来：地址是发给宿主的 URL，编码是契约的一部分
     // 中文目录名在本项目里是常态，实体名就是中文
     [
-      'dsh-resource://file/session/session-abc/2026-10/12/' +
+      'dsh-resource://file/session/session-abc/C:/project/2026-10/12/' +
         encodeURIComponent('上游实体--20261012-1') +
         '/a.md',
     ],
-    '地址形状必须是 `dsh-resource://file/session/<sid>/<relpath>`（各段编码）',
+    '地址形状必须是 `dsh-resource://file/session/<sid>/<absolute-path>`（各段编码）',
   )
   // 元断言：确认确实发生了编码，否则上面那条在完全没编码的实现上也能通过
   assert.ok(
@@ -866,7 +837,7 @@ test('⭐⭐ B5：嵌套相对路径逐段保留（openFile 不再从关系里�
   assert.deepEqual(
     opened,
     [
-      'dsh-resource://file/session/session-abc/2026-10/12/' +
+      'dsh-resource://file/session/session-abc/C:/project/2026-10/12/' +
         encodeURIComponent('上游实体--20261012-1') +
         '/notes/b.md',
     ],
@@ -874,7 +845,7 @@ test('⭐⭐ B5：嵌套相对路径逐段保留（openFile 不再从关系里�
   )
   // 元断言：路径里恰好有 5 个 / 分隔的段，年月 / 日 / 目录 / notes / b.md
   // 若整体编码了，/ 会变成 %2F 段数塌掉，宿主按一层文件名去找会找不到
-  const rel = opened[0].slice('dsh-resource://file/session/session-abc/'.length)
+  const rel = opened[0].slice('dsh-resource://file/session/session-abc/C:/project/'.length)
   assert.equal(
     rel.split('/').length,
     5,

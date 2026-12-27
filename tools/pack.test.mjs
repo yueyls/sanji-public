@@ -25,6 +25,7 @@ test('release from locked build tools works in isolation', async t => {
   const installed = createRequire(path.join(temp, 'package.json'))
   const manifest = installed('@sanji/dsh-sanji/package.json')
   assert.equal(manifest.dependencies, undefined)
+  assert.equal(manifest.engines.dsh, '0.4.0-rc.1')
   assert.equal(manifest.dsh.client.platform, 'web')
   const read = file => fs.readFileSync(path.join(pkg, file), 'utf8')
   assert.equal(manifest.license, 'MIT')
@@ -34,6 +35,10 @@ test('release from locked build tools works in isolation', async t => {
   }
   const [{ insert }] = load(read(manifest.dsh.bundle.patch))
   assert.deepEqual(insert.map(i => i.id), ['tool-sanji', 'sanji-ui-entities', 'skill-sanji'])
+  const [dev] = load(fs.readFileSync(new URL('../packages/preset/cordis.patch.yml', import.meta.url), 'utf8'))
+  const settings = rows => rows.map(({ name, ...rest }) => rest)
+  assert.deepEqual(settings(insert), settings(dev.insert))
+  assert.deepEqual(insert.map(row => row.name), [manifest.name + '/tool', manifest.name, manifest.name + '/skill'])
   const [tool, ui, skill] = insert.map(i => installed(i.name))
   assert.equal(typeof ui.apply, 'function')
 
@@ -48,11 +53,15 @@ test('release from locked build tools works in isolation', async t => {
     const { makeLocalFs } = await import(pathToFileURL(fixture))
     const services = { fs: makeLocalFs() }
     const defs = new Map()
-    await tool.apply({ get: key => services[key], tools: { register: def => defs.set(def.name, def) } }, insert[0].config)
-    assert.deepEqual([...defs.keys()], allToolNames())
     const cwd = path.join(temp, 'workspace')
     fs.mkdirSync(cwd)
-    const exec = { agent: { session: { header: { cwd } } }, callId: 'test' }
+    await tool.apply({
+      get: key => services[key],
+      workingDirectory: { get: () => cwd, host: () => undefined },
+      tools: { register: def => defs.set(def.name, def) },
+    }, insert[0].config)
+    assert.deepEqual([...defs.keys()], allToolNames())
+    const exec = { agent: { session: { header: { cwd: temp } } }, callId: 'test' }
     const result = await defs.get('sanji_init').execute({ name: '打包验收' }, exec)
     assert.match(result, /[0-9]{8}-[0-9]+/)
     assert.match(await defs.get('sanji_list').execute({}, exec), /打包验收/)
@@ -89,7 +98,7 @@ test('release from locked build tools works in isolation', async t => {
   })
 
   const { DSH_NODE_EXECUTABLE, DSH_INSTALL_DIR } = process.env
-  await t.test('desktop host APIs without a profile', { skip: !DSH_NODE_EXECUTABLE || !DSH_INSTALL_DIR }, () => {
+  await t.test('DSH host services, RPC and mounted panel without a desktop profile', { skip: !DSH_NODE_EXECUTABLE || !DSH_INSTALL_DIR }, () => {
     const script = fileURLToPath(new URL('./pack-host.mjs', import.meta.url))
     const result = execFileSync(DSH_NODE_EXECUTABLE, [script, JSON.stringify(allToolNames())], {
       cwd: temp, encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },

@@ -1,3 +1,4 @@
+import { workspace } from './workspace.ts'
 // tests/contract.test.ts —— Remote 调用的实参契约测试
 //
 // 面板调 remote.workspaceFiles 时，第一实参必须是 sessionId 字符串而非对象
@@ -62,11 +63,11 @@ function strictRemote() {
     violations,
     seen,
     workspaceFiles: {
-      async list(scope: unknown, p: string) {
+      async list(scope: unknown, p: { path: string }) {
         checkFirst('workspaceFiles.list', scope)
-        return { ok: true, value: { path: p, entries: [], truncated: false } }
+        return { ok: true, value: { path: p.path, entries: [], truncated: false } }
       },
-      async read(scope: unknown, p: string) {
+      async read(scope: unknown, p: { path: string }) {
         checkFirst('workspaceFiles.read', scope)
         // 给一份最小但合法的快照，让快照那条路也能走完，否则它只报快照是空的
         const text = JSON.stringify({ entities: [], edges: [], counts: { total: 0, active: 0, closed: 0, edges: 0 } })
@@ -128,32 +129,33 @@ test('⭐ 元断言：校验器**真的会咬** —— 传对象必须被记下�
   assert.match(r.violations[0], /必须是 SessionId 字符串/, 'violation 要说清期望：' + r.violations[0])
 })
 
-test('⭐⭐ 契约：读快照那条路 —— `list`/`read` 的第 1 参必须是 SessionId 字符串', async () => {
+test('⭐⭐ 契约：读快照那条路 —— `read` 的第 1 参必须是 SessionId 字符串', async () => {
   const r = strictRemote()
   const face = wire(r)
-  await face.readView('snapshot')
+  await face.readView('snapshot', workspace)
   assert.deepEqual(r.violations, [], '⚠️ 实参形状违约（详见文件头三份取证）：\n  ' + r.violations.join('\n  '))
   // 元断言：真的调到了，否则上面那条是空跑
   assert.ok(
-    r.seen.some((s) => s[0] === 'workspaceFiles.list' && s[1] === 'string'),
-    '要真的用字符串会话 id 调过 list，实测：' + JSON.stringify(r.seen),
+    r.seen.some((s) => s[0] === 'workspaceFiles.read' && s[1] === 'string'),
+    '要真的用字符串会话 id 调过 read，实测：' + JSON.stringify(r.seen),
   )
 })
 
 test('⭐⭐ 契约：直读账本那条路 —— `list` 的每一层都要 SessionId 字符串', async () => {
   const r = strictRemote()
   const face = wire(r)
-  await face.readView('ledger')
+  await face.readView('ledger', workspace)
   assert.deepEqual(r.violations, [], '⚠️ 实参形状违约：\n  ' + r.violations.join('\n  '))
   // 元断言：账本那条路必然要列目录扫年月/日/实体三层，没调过就说明路没走
   const lists = r.seen.filter((s) => s[0] === 'workspaceFiles.list')
-  assert.ok(lists.length >= 2, '直读账本要列目录（探测根 + 逐层扫），实测只调了 ' + lists.length + ' 次')
+  assert.ok(lists.length >= 1, '直读账本要列目录，实测只调了 ' + lists.length + ' 次')
 })
 
 test('⭐⭐ 契约：`changes`（自动刷新）—— 第 1 参也必须是 SessionId 字符串', async () => {
   const r = strictRemote()
   const face = wire(r)
-  face.watch(() => {})
+  const dispose = face.watch(() => {}, '.sanji', workspace)
+  dispose()
   assert.deepEqual(r.violations, [], '⚠️ 实参形状违约：\n  ' + r.violations.join('\n  '))
   // 元断言：订阅真的发出去了，watch 尽力而为、静默 no-op 也是合法结果
   // 不查这一下，violations 空就什么也证明不了
@@ -203,7 +205,7 @@ test('⭐⭐ 契约：`watch`（自动刷新）缺会话时**不发空串**给�
 
   // watch 的契约是绝不抛，拿不到流就退回手点，这里不该抛
   assert.doesNotThrow(
-    () => face.watch(() => {}),
+    () => face.watch(() => {}, '.sanji', workspace),
     'watch 不许把守卫的抛漏出去（它的契约是绝不抛）',
   )
 
@@ -216,4 +218,36 @@ test('⭐⭐ 契约：`watch`（自动刷新）缺会话时**不发空串**给�
     '⚠️ 缺会话时**不许**向远端发调用（否则发出去的是空串会话）：' + JSON.stringify(r.seen),
   )
   assert.deepEqual(r.violations, [], '也不该有违约：' + r.violations.join(' / '))
+})
+
+test('宿主不支持远程监听时轮询，取消后不再触发', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let changes = 0
+  const face = wire({
+    workspaceFiles: {
+      read() { throw Error('unexpected read') },
+      async *changes() { throw Error('workspace-file/watch-unsupported') },
+    },
+  })
+  const dispose = face.watch(() => { changes++ }, '.sanji', { cwd: '/srv/build', hostId: 'build' })
+  await new Promise(resolve => setImmediate(resolve))
+  t.mock.timers.tick(15000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(changes, 1)
+  dispose()
+  t.mock.timers.tick(30000)
+  assert.equal(changes, 1)
+})
+
+test('缺少变更流时仍能轮询，卸载后清理计时器', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const face = wire({ workspaceFiles: { read() { throw Error('unexpected read') } } })
+  let count = 0
+  const stop = face.watch(() => { count++ }, '.sanji', workspace)
+  t.mock.timers.tick(15000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(count, 1)
+  stop()
+  t.mock.timers.tick(30000)
+  assert.equal(count, 1)
 })

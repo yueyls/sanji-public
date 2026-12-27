@@ -33,6 +33,7 @@ function sourceFiles(): string[] {
   }
   walk(path.join(repoRoot, 'packages', 'core', 'src'), ['.ts'])
   walk(path.join(repoRoot, 'packages', 'preset', 'lib'), ['.ts'])
+  out.push(path.join(repoRoot, 'packages', 'preset', 'skill.mjs'))
   // packages/ui 与 tools 也在扫描面内，漏了会让机器判据只覆盖一半实现面
   walk(path.join(repoRoot, 'packages', 'ui'), ['.js', '.mjs', '.cjs'])
   walk(path.join(repoRoot, 'tools'), ['.ts', '.js', '.mjs'])
@@ -158,6 +159,7 @@ test('⭐ 元判据：扫描范围必须覆盖【全部】实现面（防止它�
   const mustInclude = [
     'packages/core/src/index.ts', // 引擎门面
     'packages/preset/lib/tool.ts', // 工具注册
+    'packages/preset/skill.mjs',
     'packages/ui/client.js', // 客户端插件
     'tools/pack.mjs',
   ]

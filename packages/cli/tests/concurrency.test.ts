@@ -29,6 +29,7 @@ test('独立 CLI 与 DSH 工具共享账本、索引和快照', async t => {
   type Tool = { name: string; execute(args: unknown, exec: unknown): Promise<string> }
   const tools = new Map<string, Tool>()
   await apply({
+    workingDirectory: { get: () => cwd, host: () => undefined },
     get: name => name === 'fs' ? service : undefined,
     tools: { register(def) {
       const tool = def as Tool

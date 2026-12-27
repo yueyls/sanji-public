@@ -1,3 +1,4 @@
+import { relative, withWorkspace, workspace } from './workspace.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -42,9 +43,6 @@ const TAB_SLOT = 'sidebar.right.pane.tab'
  *  形状刻意做成真契约的样子（`{ ok, value: { entries } }` 信封 +
  *   `{ offset, lines, eof, text }` 分页页），与服务端的用法一致。
  *
- *  面板眼里的工作区根是数据根的父目录：面板问工作区相对路径，而数据根是
- *  工作区下的点前缀子目录，locateDataRoot 的探测逻辑正是这么假设的
- *  所以必须以 dataRoot 的父目录为基准，list('.') 才能列出 .sanji-demo
  */
 function realFsRemote(dataRoot: string, currentSnapshot?: string) {
   const WORKSPACE = path.resolve(dataRoot, '..')
@@ -69,8 +67,10 @@ function realFsRemote(dataRoot: string, currentSnapshot?: string) {
     }
   }
   return {
+    dataRoot: path.basename(dataRoot),
     workspaceFiles: {
-      async list(scope: unknown, p: string) {
+      async list(scope: unknown, location: { path: string }) {
+        const p = relative(location)
         checkScope('workspaceFiles.list', scope)
         const abs = rel(p)
         let ents: { name: string; type: string }[] = []
@@ -85,7 +85,8 @@ function realFsRemote(dataRoot: string, currentSnapshot?: string) {
         }
         return { ok: true, value: { path: toWorkspaceRel(abs), entries: ents, truncated: false } }
       },
-      async read(scope: unknown, p: string, range?: { offset?: number }) {
+      async read(scope: unknown, location: { path: string }, range?: { offset?: number }) {
+        const p = relative(location)
         checkScope('workspaceFiles.read', scope)
         const abs = rel(p)
         let text: string
@@ -106,7 +107,7 @@ function realFsRemote(dataRoot: string, currentSnapshot?: string) {
   }
 }
 
-function wire(remote: unknown) {
+function wire(remote: { dataRoot?: string, workspaceFiles: unknown }) {
   const regs: any[] = []
   const ctx: any = {
     get: () => undefined,
@@ -133,7 +134,7 @@ function wire(remote: unknown) {
   }
   def.factory(() => React).apply(ctx)
   const tab = regs.find((r) => r.key === TAB_SLOT)!
-  return (tab.opts.inject as (sid?: string) => Record<string, any>)('s1')
+  return withWorkspace(tab.opts.inject('s1'), { ...workspace, dataRoot: remote.dataRoot ?? '.sanji' })
 }
 
 test('⭐⭐ 直读旧账本保留 YAML 锚点引用的历史事件', withTempRoot([
@@ -166,13 +167,6 @@ test('⭐⭐ 直读旧账本保留 YAML 锚点引用的历史事件', withTempRo
 
 /**
  * 造一个临时数据根，写入指定的账本（用完删掉）。
- *
- *  必须建成 <tmp>/.sanji-demo/… 而不是裸的 <tmp>/…：否则 demo 数据根不是点前缀目录，locateDataRoot 扫不到
- *    `locateDataRoot` 的探测逻辑是优先 `.sanji`，再列工作区根找点前缀目录
- *    （因为真数据根就是点前缀的）⇒ 一个裸名字的临时目录它根本不会认
- *    ⇒ 账本写进去了、却一个实体都读不到（表现是"面板空了"）。
- *     而这条不是实现的问题 —— 是夹具没有照真实布局搭。
- *    ⇒ 所以这里照真实布局：工作区（tmp）× 点前缀数据根（`.sanji-demo`）。
  *
  *  `dir` 由调用方给：既接受旧的 `<name>--<id>`，也接受新的 `<id>`
  *    （`withTempRoot` 不关心名字形态，只把给定的相对目录照建）。
@@ -332,37 +326,33 @@ test(
 )
 
 function scanWith(list: (p: string) => unknown, read: (p: string, range: { offset: number }) => unknown = () => { throw new Error('unexpected read') }) {
-  return wire({ workspaceFiles: { list: (_: string, p: string) => list(p), read: (_: string, p: string, range: { offset: number }) => read(p, range) } }).readView('ledger')
+  return wire({ workspaceFiles: { list: (_: string, p: { path: string }) => list(relative(p)), read: (_: string, p: { path: string }, range: { offset: number }) => read(relative(p), range) } }).readView('ledger')
 }
 
 const listedDirs = (...names: string[]) => ({ entries: names.map(name => ({ type: 'directory', name })) })
 const denied = { ok: false, error: { code: 'workspace-file/denied', message: 'Access denied' } }
 const missing = { ok: false, error: { code: 'workspace-file/not-found', message: 'No such directory' } }
 
-test('读根失败与真空库、未建库分开，拒读的候选不遮住可读库', async () => {
-  for (const list of [() => denied, (p: string) => p === '.' ? denied : missing,
-    (p: string) => p === '.' ? listedDirs('.custom') : p === '.custom' ? denied : missing]) {
-    const r = await scanWith(list)
-    assert.match(r.error || '', /Access denied/)
-    assert.equal(r.model, undefined)
-  }
-  for (const list of [() => listedDirs(), (p: string) => p === '.' ? listedDirs() : missing]) {
-    const r = await scanWith(list)
+test('拒绝访问、未建库、空库和截断目录状态独立，不读取其他隐藏目录', async () => {
+  const failed = await scanWith(() => denied)
+  assert.match(failed.error || '', /Access denied/)
+  assert.equal(failed.model, undefined)
+  for (const result of [listedDirs(), missing]) {
+    const paths: string[] = []
+    const r = await scanWith(p => {
+      paths.push(p)
+      if (p === '.') return listedDirs('.other')
+      if (p === '.other') return listedDirs('2026-12')
+      return result
+    })
+    assert.deepEqual(paths, ['.sanji'])
     assert.deepEqual(r.model.entities, [])
     assert.equal(r.skipped, 0)
   }
-  const incomplete = await scanWith(p => p === '.' ? { ...listedDirs(), truncated: true } : missing)
-  assert.match(incomplete.error, /目录列表不完整/)
+  const incomplete = await scanWith(() => ({ ...listedDirs(), truncated: true }))
+  assert.equal(incomplete.skipped, 1)
   const gateway = await scanWith(() => ({ ok: false, error: { code: 'gateway/lookup-not-found', message: 'no session' } }))
   assert.match(gateway.error, /gateway\/lookup-not-found/)
-  const r = await scanWith(p => {
-    if (p === '.') return listedDirs('.locked', '.custom')
-    if (p === '.custom') return listedDirs('2026-12')
-    if (p === '.locked') return denied
-    return p === '.sanji' ? missing : listedDirs()
-  })
-  assert.equal(r.dataRoot, '.custom')
-  assert.equal(r.skipped, 0)
 })
 
 test('不完整扫描提示漏读目录、截断列表和未完整的账本，并保留有效结果', async () => {

@@ -1,3 +1,4 @@
+import { useProjection } from './workspace.ts'
 // tests/effects.test.ts —— 渲染期副作用的稳定性
 //
 // 别的测试只断言渲染出了什么，看不见 effect 被跑了几次
@@ -99,9 +100,9 @@ async function mountWithCounts() {
     const f = tab.opts.inject('s1', { dataSource: 'snapshot' })
     const origWatch = f.watch
     const origSt = f.sessionTimes
-    f.watch = (onChange: any) => {
+    f.watch = (...args: any[]) => {
       counts.watch++
-      const d = origWatch(onChange)
+      const d = origWatch(...args)
       return () => {
         counts.watchDispose++
         if (typeof d === 'function') d()
@@ -111,7 +112,7 @@ async function mountWithCounts() {
       counts.sessionTimes++
       return origSt(ids)
     }
-    return f
+    return { ...f, useProjection }
   }
 
   const c = dom.window.document.createElement('div')

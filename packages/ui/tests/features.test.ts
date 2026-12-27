@@ -1,9 +1,10 @@
+import { relative, useProjection, withWorkspace } from './workspace.ts'
 // tests/features.test.ts —— 面板各屏的形状与语义测试，屏模型 / 时间线 / 详情卡 / 地址
 //
 // 若这些功能落地后原有的测试全绿，而它们一条都没碰过这两个新功能
 // 那种绿证明不了任何事
 // 本文件给各屏各自的形状与语义写会红的判据
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -124,10 +125,16 @@ async function flush(ms = 40) {
   })
 }
 
-async function openPanel(viewText: string, opts: { wide?: boolean; ledger?: boolean; read?: (sid: string, path: string) => Promise<unknown>; list?: (sid: string, path: string) => Promise<unknown>; open?: (address: string) => unknown } = {}) {
+async function openPanel(viewText: string, opts: { wide?: boolean; dataRoot?: string; ledger?: boolean; read?: (sid: string, path: string) => Promise<unknown>; list?: (sid: string, path: string) => Promise<unknown>; open?: (address: string) => unknown } = {}) {
   const container = dom.window.document.createElement('div')
   dom.window.document.body.appendChild(container)
   const root = createRoot(container)
+  const close = async () => {
+    if (!container.isConnected) return
+    await act(async () => root.unmount())
+    container.remove()
+  }
+  after(close)
   const regs: any[] = []
   const emitted: string[] = []
   const ctx: any = {
@@ -137,7 +144,7 @@ async function openPanel(viewText: string, opts: { wide?: boolean; ledger?: bool
       return () => {}
     },
     locale: { register: () => () => {} },
-    remote: { workspaceFiles: { list: opts.list, read: opts.read || (async () => ({ ok: true, value: { offset: 1, lines: 1, eof: true, text: viewText } })) } },
+    remote: { workspaceFiles: { list: opts.list && ((sid, loc) => opts.list!(sid, relative(loc))), read: opts.read ? ((sid, loc) => opts.read!(sid, relative(loc))) : (async () => ({ ok: true, value: { offset: 1, lines: 1, eof: true, text: viewText } })) } },
     sidebarRight: {
       openTab: () => undefined,
       openResource: (addr: unknown) => {
@@ -177,13 +184,14 @@ async function openPanel(viewText: string, opts: { wide?: boolean; ledger?: bool
   }
   await act(async () => {
     // 声明 'snapshot'，默认数据源是 'ledger' 直读账本，而这里只提供 view.json
+    const project = (key: string) => key === 'sanjiDataRoot' ? opts.dataRoot : useProjection(key)
     const dataSource = opts.ledger ? 'ledger' : 'snapshot'
     const face = tab.opts.inject('s1', { dataSource })
     const view = regs.find(r => r.key === 'conversation.view')!
-    root.render(React.createElement(Boundary, null, opts.wide ? React.createElement(view.comp, { sessionId: 's1', dataSource }) : React.createElement(tab.comp, face)))
+    root.render(React.createElement(Boundary, null, opts.wide ? React.createElement(view.comp, { useProjection: project, sessionId: 's1', dataSource }) : React.createElement(tab.comp, { ...face, useProjection: project })))
   })
   await flush(80)
-  return { container, errors, emitted, close: () => act(async () => { root.unmount(); container.remove() }) }
+  return { container, errors, emitted, close }
 }
 
 const text = (el: Element | null) => (el ? el.textContent || '' : '')
@@ -266,7 +274,7 @@ for (const wide of [false, true]) test('接手资料：两端按需核实、去�
   const lists: Record<string, any[]> = { '.sanji': [], '.': files('directory', '.archive'), '.archive': [...files('file', 'view.json'), ...files('directory', '2026-10')],
     '.archive/2026-10': files('directory', '11'), '.archive/2026-10/11': files('directory', '20261011-1'),
     [dir]: [...files('file', 'HANDOFF.md'), ...files('directory', 'docs', 'research')], [dir + '/docs']: files('file', 'INDEX.md') }
-  const result = await openPanel(JSON.stringify(model), { wide, list: async (sid, path) => {
+  const result = await openPanel(JSON.stringify(model), { wide, dataRoot: '.archive', list: async (sid, path) => {
     assert.equal(sid, 's1'); paths.push(path)
     if (!(path in lists)) throw Error('unavailable')
     return { ok: true, value: { entries: lists[path] } }
@@ -279,7 +287,7 @@ for (const wide of [false, true]) test('接手资料：两端按需核实、去�
     const links = [...detail.querySelectorAll<HTMLButtonElement>('button[data-sanji-material]')]
     assert.deepEqual(links.map(b => b.getAttribute('data-sanji-material')), ['HANDOFF.md', entry])
     assert.match(text(detail), /部分资料未能核对/)
-    await click(links[1]); assert.deepEqual(result.emitted, ['dsh-resource://file/session/s1/' + dir + '/' + entry])
+    await click(links[1]); assert.deepEqual(result.emitted, ['dsh-resource://file/session/s1/C:/project/' + dir + '/' + entry])
     assert.match(text(detail), /打不开/)
     assert.deepEqual(result.errors, [])
   } finally { await result.close() }
@@ -328,9 +336,9 @@ test('接手资料：真目录中同 ID 的现行与旧资料完全隔离，预�
       fs.writeFileSync(path.join(base, 'entity.yaml'), JSON.stringify({ ...entity, name: label, entry: candidate, event_log: [] }))
       for (const f of ['HANDOFF.md', candidate, 'research/INDEX.md']) fs.writeFileSync(path.join(base, f), label + '/' + f)
     }
-    const r = await openPanel('', { ledger: true, list: async (_, p) => ({ entries: fs.readdirSync(path.join(owned, p), { withFileTypes: true }).map(e => ({ name: e.name, type: e.isDirectory() ? 'directory' : 'file' })) }),
+    const r = await openPanel('', { dataRoot: '.archive', ledger: true, list: async (_, p) => ({ entries: fs.readdirSync(path.join(owned, p), { withFileTypes: true }).map(e => ({ name: e.name, type: e.isDirectory() ? 'directory' : 'file' })) }),
       read: async (_, p) => ({ ok: true, value: { offset: 1, eof: true, text: fs.readFileSync(path.join(owned, p), 'utf8') } }),
-      open: addr => { openedText.push(fs.readFileSync(path.join(owned, decodeURIComponent(addr.split('/s1/')[1])), 'utf8')) },
+      open: addr => { openedText.push(fs.readFileSync(path.join(owned, decodeURIComponent(addr.split('/s1/C:/project/')[1])), 'utf8')) },
     })
     close = r.close
     for (const label of ['现行', '历史']) {
@@ -714,7 +722,7 @@ test('⭐⭐ B5：宿主对地址 throw 时 openFile 返回人话且不向 windo
   const opened: string[] = []
   const regs = captureRegistrationsForThrow(opened)
   const tab = regs.find((r) => r.key === TAB_SLOT)!
-  const face = tab.opts.inject('session-throw', { dataSource: 'snapshot' })
+  const face = withWorkspace(tab.opts.inject('session-throw', { dataSource: 'snapshot' }))
 
   let thrown: string | null = null
   let err: unknown
@@ -751,7 +759,7 @@ test('⭐⭐ B5：宿主对地址 throw 时 openFile 返回人话且不向 windo
   }
   try {
     await act(async () => {
-      r.render(React.createElement(B, null, React.createElement(tab.comp, { ...face, sessionId: 'session-throw' })))
+      r.render(React.createElement(B, null, React.createElement(tab.comp, { ...face, useProjection, sessionId: 'session-throw' })))
     })
     await flush(80)
     const card = holder.querySelector('[data-sanji-card]')!

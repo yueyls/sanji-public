@@ -1,3 +1,4 @@
+import { useProjection } from './workspace.ts'
 // tests/cssvalid.test.ts —— CSS 值必须在真引擎里有效
 //
 // box-shadow 里写 solid / dashed 这类 border 的 line-style 关键字时
@@ -9,7 +10,7 @@
 // ① 源码级：不许把 border 的 line-style 关键字写进 box-shadow 的值，不依赖引擎
 // ② 静态配对：区间必须走 outline、今天必须走 box-shadow，两个通道不许合并
 // ③ 真端到端：把真组件真渲染出来的 HTML 丢给 Edge headless，量每个格子的 getComputedStyle
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -378,8 +379,9 @@ async function mountRealPanelExpanded(): Promise<{ expandHtml: string; tokens: s
   const c = dom.window.document.createElement('div')
   dom.window.document.body.appendChild(c)
   const root = createRoot(c)
+  after(async () => { await act(async () => root.unmount()) })
   await act(async () => {
-    root.render(React.createElement(tab.comp, tab.opts.inject('s1', { dataSource: 'snapshot' })))
+    root.render(React.createElement(tab.comp, { useProjection, ...tab.opts.inject('s1', { dataSource: 'snapshot' }) }))
   })
   const flush = async (ms = 40) => {
     await act(async () => {

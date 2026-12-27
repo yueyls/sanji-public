@@ -5,46 +5,51 @@ import * as core from '@sanji/core'
 import { TOOL_SPECS } from './tools.ts'
 import { paramsToSchema } from './tool-spec.ts'
 import type { ToolSpec } from './tool-spec.ts'
-import { engineRoot, runEngine, formatSanjiError, workspaceOf } from './engine-runner.ts'
+import { engineCtxFrom, runEngine, sanitizeDataRootDir, formatSanjiError, type HostContext, type Execution, type EngineCtx } from './engine-runner.ts'
 import { formatInit, formatMark, formatNote, formatUpdate } from './format.ts'
 import { lookupView, statusView } from './views.ts'
 
 export const name = 'sanji-tool'
-export const inject = ['tools', 'fs']
+export const inject = ['tools', 'fs', 'workingDirectory']
 
 interface PluginConfig {
   dataRootDir?: string
 }
 
-interface Ctx {
-  get(name: string): unknown
+interface Ctx extends HostContext {
   tools: { register(def: unknown): () => void }
 }
 
-interface Exec {
+interface Exec extends Execution {
   callId?: string
-  agent?: unknown
-  signal?: AbortSignal
-}
-
-interface EngineCtx {
-  named?: boolean
-  fsvc: core.FsLike
-  sandboxPolicySvc: unknown
-  dataRootDir: string
 }
 
 type Runner = (
   args: Record<string, unknown>,
-  exec: Exec,
   ec: EngineCtx,
 ) => Promise<string>
 
+function literalSchema(expected: string | null) {
+  return {
+    parse(value: unknown) {
+      if (value !== expected) throw new TypeError('无效的 Sanji 数据目录投影')
+      return expected
+    },
+  }
+}
+
 export async function apply(ctx: Ctx, config: PluginConfig = {}): Promise<void> {
-  const dataRootDir =
-    typeof config.dataRootDir === 'string' && config.dataRootDir.length > 0
-      ? config.dataRootDir
-      : core.DATA_ROOT_DIR
+  const dataRootDir = sanitizeDataRootDir(config.dataRootDir)
+  const projections = ctx.get('sessionProjections') as { register(def: unknown): Promise<unknown> } | undefined
+  // 会话缓存只保留 null，避免重启后沿用旧配置。
+  await projections?.register?.({
+    key: 'sanjiDataRoot',
+    stateVersion: 1,
+    stateSchema: literalSchema(null),
+    init: () => null,
+    apply: () => null,
+    wire: { summary: false, view: () => dataRootDir, viewSchema: literalSchema(dataRootDir) },
+  })
 
   for (const spec of TOOL_SPECS) {
     const run = RUNNERS[spec.name]
@@ -58,7 +63,7 @@ function msgOf(e: unknown): string {
 }
 
 function documentTool(view: (args: Record<string, unknown>) => Promise<string>): Runner {
-  return (args, exec, ec) => runEngine(ec, exec, ec.dataRootDir, () => view(args))
+  return (args, ec) => runEngine(ec, () => view(args))
 }
 
 const RUNNERS: Record<string, Runner> = {
@@ -69,7 +74,7 @@ const RUNNERS: Record<string, Runner> = {
   sanji_doc: documentTool(docView),
   sanji_doctor: documentTool(doctorView),
   sanji_search: documentTool(searchView),
-  sanji_init: async (args, exec, ec) => {
+  sanji_init: async (args, ec) => {
     if (args.sources !== undefined || args.operation !== undefined || args.from !== undefined || args.to !== undefined || args.files !== undefined) {
       throw new core.SanjiError(
         'USAGE',
@@ -80,8 +85,6 @@ const RUNNERS: Record<string, Runner> = {
     const templates = flag(args.scaffold, 'scaffold')
     const r = await runEngine(
       ec,
-      exec,
-      ec.dataRootDir,
       () => {
         const input = {
           project: args.project as string | undefined,
@@ -95,24 +98,24 @@ const RUNNERS: Record<string, Runner> = {
     )
     if (!templates) return formatInit(r)
     try {
-      const output = await runEngine(ec, exec, ec.dataRootDir, () => core.scaffold(r.dir))
+      const output = await runEngine(ec, () => core.scaffold(r.dir))
       return formatInit(r) + '\n' + output
     } catch (error) {
       throw new core.SanjiError('IO', '实体 ' + r.entity.id + ' 已创建，模板未完成：' + msgOf(error), '补齐模板用 sanji_scaffold ' + JSON.stringify({ id: r.entity.id }))
     }
   },
 
-  sanji_list: async (args, exec, ec) => {
+  sanji_list: async (args, ec) => {
     const brief = flag(args.brief, 'brief')
     if (brief && args.scope !== undefined && args.scope !== 'entity') {
       throw new core.SanjiError('USAGE', 'brief 仅支持 entity')
     }
-    return runEngine(ec, exec, ec.dataRootDir, () =>
+    return runEngine(ec, () =>
       lookupView({ ...args, scope: brief ? 'entity' : args.scope } as Parameters<typeof lookupView>[0], { brief, compact: flag(args.compact, 'compact'), named: ec.named }))
   },
 
-  sanji_status: async (args, exec, ec) =>
-    runEngine(ec, exec, ec.dataRootDir, () =>
+  sanji_status: async (args, ec) =>
+    runEngine(ec, () =>
       statusView({
         id: args.id as string,
         limit: args.limit as number | undefined,
@@ -122,9 +125,9 @@ const RUNNERS: Record<string, Runner> = {
       }, { named: ec.named }),
     ),
 
-  sanji_update: async (args, exec, ec) =>
+  sanji_update: async (args, ec) =>
     formatUpdate(
-      await runEngine(ec, exec, ec.dataRootDir, async () => {
+      await runEngine(ec, async () => {
         const input = {
           id: args.id as string,
           project: args.project as string | null | undefined,
@@ -138,11 +141,9 @@ const RUNNERS: Record<string, Runner> = {
       }, true),
     ),
 
-  sanji_note: async (args, exec, ec) =>
+  sanji_note: async (args, ec) =>
     runEngine(
       ec,
-      exec,
-      ec.dataRootDir,
       async () => {
         const input = {
           id: args.id as string,
@@ -166,11 +167,9 @@ const RUNNERS: Record<string, Runner> = {
       true,
     ),
 
-  sanji_mark: async (args, exec, ec) =>
+  sanji_mark: async (args, ec) =>
     runEngine(
       ec,
-      exec,
-      ec.dataRootDir,
       async () => {
         const id = args.id as string
         const r = await core.markCmd({
@@ -202,8 +201,6 @@ export function define(spec: ToolSpec, run: Runner, ctx: Ctx, dataRootDir: strin
     async execute(rawArgs: unknown, exec: Exec) {
       const args = (rawArgs && typeof rawArgs === 'object' ? rawArgs : {}) as Record<string, unknown>
       try {
-        const ec = engineCtxFrom(ctx, dataRootDir)
-
         if (typeof spec.approval === 'function') {
           const reason = spec.approval(args, exec)
           if (reason && !fullAccessApprovalOff(ctx, exec)) {
@@ -211,32 +208,18 @@ export function define(spec: ToolSpec, run: Runner, ctx: Ctx, dataRootDir: strin
             if (denial) return denial
           }
         }
+        const ec = await engineCtxFrom(ctx, exec, dataRootDir)
         ec.named = flag(args.named, 'named')
         if (ec.named && !spec.params.named) throw new core.SanjiError('USAGE', '旧命名实体只支持读取')
-        const text = await core.runCommand(engineRoot(exec, dataRootDir), spec.name.replace(/^sanji_/, ''), () => run(args, exec, ec))
+        const text = await core.runCommand(ec.root, spec.name.replace(/^sanji_/, ''), () => {
+          ec.assertCurrent()
+          return run(args, ec)
+        })
         return ec.named ? '【旧命名实体 · 只读】以下内容仅供历史参考。\n' + text : text
       } catch (e) {
         return formatSanjiError(e)
       }
     },
-  }
-}
-
-function engineCtxFrom(ctx: Ctx, dataRootDir: string): EngineCtx {
-  const fsvc = ctx.get('fs') as core.FsLike | undefined
-  if (!fsvc || (['resolve', 'stat', 'readText', 'writeText', 'listDir', 'contains', 'lstat'] as const).some(key => typeof fsvc[key] !== 'function')) {
-    throw new core.SanjiError('IO', 'DSH 文件服务 ctx.fs 不可用', '请检查宿主文件服务是否已启用并正确加载')
-  }
-  return {
-    fsvc,
-    sandboxPolicySvc: (() => {
-      try {
-        return ctx.get('sandboxPolicy')
-      } catch {
-        return undefined
-      }
-    })(),
-    dataRootDir,
   }
 }
 

@@ -32,7 +32,7 @@ interface Registered {
 
 /** 会话执行上下文（cwd 用临时目录）。 */
 function execIn(cwd: string) {
-  return { agent: { session: { header: { cwd } } }, callId: 'c' }
+  return { agent: { session: { header: { cwd }, current: cwd } }, callId: 'c' }
 }
 
 function makeCtx(services: Record<string, unknown> = {}): {
@@ -42,8 +42,13 @@ function makeCtx(services: Record<string, unknown> = {}): {
 } {
   const registered: Registered[] = []
   const getCalls: string[] = []
-  const host: Record<string, unknown> = { fs: makeLocalFs(), ...services }
+  const host: Record<string, unknown> = {
+    fs: makeLocalFs(),
+    workingDirectory: { get: (session: { current: string }) => session.current, host: () => undefined },
+    ...services,
+  }
   const ctx = {
+    workingDirectory: host.workingDirectory,
     get(name: string) {
       getCalls.push(name)
       return host[name]
@@ -71,6 +76,76 @@ test('DSH 文件服务缺失或不完整时所有工具都明确失败，不触�
   }
 })
 
+test('会话目录无效、已删除或选中远程主机时拒绝操作，不回退到初始目录', async () => {
+  const cwd = tmpCwd()
+  const remote = { id: 'remote', cwd }
+  const local = { get: () => cwd, host: () => undefined }
+  for (const workingDirectory of [
+    undefined, {}, { get: () => cwd }, { ...local, get: () => undefined },
+    { ...local, get: () => path.join(cwd, 'missing') }, { ...local, host: () => remote },
+  ]) {
+    const { ctx, registered } = makeCtx({ workingDirectory })
+    await apply(ctx)
+    const init = registered.find(r => r.name === 'sanji_init')!
+    const out = await init.execute({ name: '不得写入' }, execIn(cwd))
+    assert.match(String(out), /\[sanji:IO\].*(工作目录|远程执行主机)/)
+  }
+  const { ctx, registered } = makeCtx()
+  await apply(ctx)
+  const out = await registered.find(r => r.name === 'sanji_init')!.execute({ name: '不得写入' }, { ...execIn(cwd), host: remote })
+  assert.match(String(out), /远程执行主机/)
+  assert.deepEqual(fs.readdirSync(cwd), [])
+})
+
+test('同一会话切换 checkout 后同 ID 的 note、列表、视图和接手只使用新目录', async () => {
+  const a = tmpCwd()
+  const b = tmpCwd()
+  const exec = execIn(a)
+  const { ctx, registered } = makeCtx()
+  await apply(ctx)
+  const call = async (name: string, args: Record<string, unknown>) =>
+    String(await registered.find(t => t.name === 'sanji_' + name)!.execute(args, exec))
+  const first = idAndDir(await call('init', { name: 'checkout A', scaffold: true }))
+  const ledger = path.join(first.dir, 'entity.yaml')
+  const original = fs.readFileSync(ledger, 'utf8')
+  const view = path.join(a, '.sanji', 'view.json')
+  const originalView = fs.readFileSync(view, 'utf8')
+  exec.agent.session.current = b
+  const { id, dir } = idAndDir(await call('init', { name: 'checkout B', scaffold: true }))
+  assert.equal(id, first.id)
+  assert.equal(exec.agent.session.header.cwd, a)
+  assert.match(await call('note', { id, kind: 'progress', text: '切换后仅写入 B' }), /切换后仅写入 B/)
+  assert.match(await call('list', {}), /checkout B/)
+  assert.match(await call('handoff', { id }), /checkout B/)
+  assert.match(fs.readFileSync(path.join(dir, 'entity.yaml'), 'utf8'), /切换后仅写入 B/)
+  assert.match(fs.readFileSync(path.join(b, '.sanji', 'view.json'), 'utf8'), /checkout B/)
+  assert.equal(fs.readFileSync(ledger, 'utf8'), original)
+  assert.equal(fs.readFileSync(view, 'utf8'), originalView)
+})
+
+test('读取账本途中切换目录，阻止旧请求继续写入', async () => {
+  const a = tmpCwd()
+  const b = tmpCwd()
+  const exec = execIn(a)
+  const local = makeLocalFs()
+  const { ctx, registered } = makeCtx({ fs: local })
+  await apply(ctx)
+  const init = registered.find(t => t.name === 'sanji_init')!
+  const { id, dir } = idAndDir(String(await init.execute({ name: '中途切换' }, exec)))
+  const ledger = path.join(dir, 'entity.yaml')
+  const original = fs.readFileSync(ledger, 'utf8')
+  const read = local.readText
+  local.readText = async target => {
+    const content = await read(target)
+    if (target === ledger) exec.agent.session.current = b
+    return content
+  }
+  const result = await registered.find(t => t.name === 'sanji_note')!.execute({ id, kind: 'progress', text: '旧请求' }, exec)
+  assert.match(String(result), /工作目录已变更/)
+  assert.equal(fs.readFileSync(ledger, 'utf8'), original)
+  assert.deepEqual(fs.readdirSync(b), [])
+})
+
 test('S16 apply 注册出的工具，名字与数据表逐项一致', async () => {
   const { ctx, registered } = makeCtx()
   await apply(ctx, { dataRootDir: '.sanji' })
@@ -90,12 +165,39 @@ test('S16 每个注册的工具都带 description / parameters / output.render',
   }
 })
 
-test('S16 ⭐ apply 阶段【不取任何宿主服务】（注册与运行时解耦）', async () => {
+test('注册时只查询可选会话投影服务', async () => {
   const { ctx, getCalls } = makeCtx()
   await apply(ctx, {})
-  // 这是一条设计纪律，不只是省事：在 apply 里取 fs/sandboxPolicy 缓存进闭包，那是跨调用共享的可变状态，多会话下会串味
-  // 现在只在每次 execute 里现取
-  assert.deepEqual(getCalls, [], 'apply 阶段不该 get 任何服务；实际取了：' + getCalls.join(', '))
+  assert.deepEqual(getCalls, ['sessionProjections'])
+})
+
+test('投影和工具共用有效数据目录，缓存中不持久化配置', async () => {
+  interface Projection {
+    key: string
+    stateSchema: { parse(value: unknown): null }
+    init(): null
+    apply(state: null): null
+    wire: { summary: boolean; view(state: null): string; viewSchema: { parse(value: unknown): string } }
+  }
+  let cached: null = null
+  for (const [dataRootDir, expected] of [['.custom', '.custom'], ['../invalid', '.sanji']]) {
+    const projections: Projection[] = []
+    const { ctx, registered } = makeCtx({ sessionProjections: { register: async (p: Projection) => projections.push(p) } })
+    await apply(ctx, { dataRootDir })
+    const p = projections[0]
+    assert.equal(p.key, 'sanjiDataRoot')
+    assert.equal(p.wire.summary, false)
+    assert.equal(p.init(), null)
+    cached = p.apply(p.stateSchema.parse(cached))
+    assert.equal(cached, null)
+    assert.equal(p.wire.viewSchema.parse(p.wire.view(cached)), expected)
+    assert.throws(() => p.stateSchema.parse(expected))
+    assert.throws(() => p.wire.viewSchema.parse('.another'))
+    const cwd = tmpCwd()
+    const result = await registered.find(r => r.name === 'sanji_init')!.execute({ name: '数据目录' }, execIn(cwd))
+    assert.match(String(result), /已建实体/)
+    assert.deepEqual(fs.readdirSync(cwd), [expected])
+  }
 })
 
 test('S16 ⭐ 执行时才取宿主服务，且【每次调用现取】（不缓存、不放模块级）', async () => {
@@ -202,12 +304,11 @@ test('S16 ⭐⭐ 非 SanjiError 也【就地渲染】，绝不让工具 execute 
   assert.doesNotMatch(out, /\[sanji:(USAGE|NOT_FOUND|CONFLICT|VALIDATION|DEADLOCK|IO)\]/)
 })
 
-test('S16 ⭐ 宿主服务的"正常业务错"仍走业务码（S-6 后 NUL 路径归类为 IO，而不是原始 TypeError）', async () => {
+test('工作目录包含 NUL 时返回 IO 错误', async () => {
   const { ctx, registered } = makeCtx()
   await apply(ctx, {})
   const init = registered.find((r) => r.name === 'sanji_init')!
-  // 含 NUL 的 cwd：S-6 之后 `fsp.stat` 把它归一化成 SanjiError('IO')（而不是吞成"不存在"）
-  const badExec = { agent: { session: { header: { cwd: 'bad\u0000cwd' } } }, callId: 'c' }
+  const badExec = execIn(tmpCwd() + '\0bad')
   const out = (await init.execute({ name: 'ok' }, badExec)) as string
   assert.match(out, /\[sanji:(IO|USAGE)\]/, '应是业务码，而不是未渲染的原始错误：' + out.slice(0, 80))
   assert.match(out, /提示：/)
@@ -281,7 +382,7 @@ test('S16 ⭐⭐⭐ sanji_mark 的成功路径：打印的目录必须是【事�
 function execWithPolicy(cwd: string, policyEvent: Record<string, unknown> | null, sessionId = 's') {
   const events = policyEvent ? [{ type: 'approval/policy', data: policyEvent }] : []
   return {
-    agent: { id: sessionId, session: { header: { cwd }, events } },
+    agent: { id: sessionId, session: { header: { cwd }, current: cwd, events } },
     callId: 'c',
   }
 }
@@ -300,6 +401,17 @@ const GATED_SPEC = {
   params: { id: { type: 'string' as const, required: true, description: 'x' } },
   approval: (args: Record<string, unknown> | undefined) => `做个动作：${String(args?.id ?? '')}`,
 }
+
+test('审批期间切换目录时在审批完成后解析工作目录', async () => {
+  const exec = execIn(tmpCwd())
+  const b = tmpCwd()
+  const { ctx } = makeCtx({ approval: { request: async () => {
+    exec.agent.session.current = b
+    return 'allowed-once'
+  } } })
+  const def = define(GATED_SPEC, async (_args, ec) => ec.root, ctx, '.sanji') as Registered
+  assert.equal(await def.execute({ id: 'X' }, exec), path.join(b, '.sanji'))
+})
 
 /** 用假 spec 注册一个必审工具，返回它的 execute。 */
 async function gatedTool(services: Record<string, unknown> = {}) {
@@ -717,6 +829,7 @@ test('桥接 list：status 只约束现行实体，closed 默认工作清单不�
 test('DSH 通过注入的文件服务创建、检索、接手、检查，同一目录不会落到磁盘', async () => {
   const cwd = tmpCwd()
   const host = makeFakeFs()
+  host.dirs.add(cwd.replaceAll('\\', '/'))
   host.lstat = p => host.stat(p)
   const { ctx, registered } = makeCtx({ fs: host })
   await apply(ctx, { dataRootDir: '.test-root' })

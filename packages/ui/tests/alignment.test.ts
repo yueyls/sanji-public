@@ -1,3 +1,4 @@
+import { withWorkspace } from './workspace.ts'
 // tests/alignment.test.ts —— 面板与当前 sanji 的对齐（v26）
 //
 // 引擎侧在「责任单元 / 接手闭环」那一轮加了三样面板原先不认的东西：
@@ -9,7 +10,7 @@
 // 同一轮还让实体不再绑会话，ViewEntity 里没有 sessionId ⇒「最近会话」排序与那一列恒为死代码。
 //
 // 本文件每条断言的验收标准都是「把对应实现改坏它就红」，不写只描述现状的断言。
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 
@@ -83,7 +84,7 @@ function wire(viewText: string) {
     tabComp: tab.comp,
     // 假 remote 只有 view.json，必须声明 snapshot（默认数据源是 ledger 直读账本）
     face: (sessionId?: string) =>
-      (tab.opts.inject as (s?: string, a?: unknown) => Record<string, any>)(sessionId, { dataSource: 'snapshot' }),
+      withWorkspace((tab.opts.inject as (s?: string, a?: unknown) => Record<string, any>)(sessionId, { dataSource: 'snapshot' })),
   }
 }
 
@@ -108,6 +109,7 @@ async function openPanel(viewText: string) {
   const container = dom.window.document.createElement('div')
   dom.window.document.body.appendChild(container)
   const root = createRoot(container)
+  after(async () => { await act(async () => root.unmount()) })
   const { tabComp, face } = wire(viewText)
   const errors: unknown[] = []
   class Boundary extends React.Component {

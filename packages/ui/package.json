@@ -1,6 +1,6 @@
 {
   "name": "@sanji/dsh-ui-entities",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "description": "sanji 实体视图的 dsh.client 半边：右侧栏 tab + 顶部主区 View 两个入口，共用只读的实体看板与决策历史（默认直读账本；v27 起不再展示消费关系）",
@@ -23,6 +23,7 @@
       "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-ui-sidebar-right"
       ]
     }

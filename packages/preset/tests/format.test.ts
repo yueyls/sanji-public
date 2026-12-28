@@ -468,6 +468,8 @@ test('formatLookup：实体摘要按类至多各一条、每条 ≤100 字，不
       briefOfKind('decision', longDecision),
       briefOfKind('wait', '等确认额度。'),
       briefOfKind('progress', '只验到单测。'),
+      { ...briefOfKind('progress', '改进导出'), origin: 'feedback' },
+      { ...briefOfKind('progress', '暂定两列'), origin: 'assumption' },
       briefOfKind('decision', '不该出现的第二条 decision'),
     ],
   })
@@ -477,6 +479,8 @@ test('formatLookup：实体摘要按类至多各一条、每条 ≤100 字，不
   assert.match(out, /wait（等待记录）/)
   assert.doesNotMatch(out, /wait（在等）/, '摘要只说等待记录，不推断现在仍在等')
   assert.match(out, /progress（验证边界）/)
+  assert.match(out, /progress（用户意见）.*改进导出/)
+  assert.match(out, /progress（暂定假设）.*暂定两列/)
   assert.equal((out.match(/decision（决定）/g) ?? []).length, 1, '同一种 kind 只展示第一条')
   assert.doesNotMatch(out, /不该出现的第二条/)
   assert.ok(!out.includes('绝不应出现在摘要里'), '摘要不是全文：超过 100 字的尾部不能印出来')

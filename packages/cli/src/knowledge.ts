@@ -36,8 +36,13 @@ export const runSearch = command('search <关键词> (--id <实体 id> | --all)'
     offset: intOpt(args, 'offset'),
   }, style))
 
-export const runContext = command('context <主题> [--id <实体 id>] [--limit n]', 1, ({ args, style }) =>
-  contextView({ query: args.positionals[0], id: stringOpt(args, 'id'), limit: intOpt(args, 'limit') }, style))
+export const runContext = command('context [主题] [--pending] [--id <实体 id>] [--limit n]', [0, 1], ({ args, style }) =>
+  contextView({
+    query: args.positionals[0],
+    pending: boolOpt(args, 'pending'),
+    id: stringOpt(args, 'id'),
+    limit: intOpt(args, 'limit'),
+  }, style))
 
 export const runRevise = command('revise <实体 id> <文档路径> --state <状态>', 2, ({ args, style }) =>
   reviseView({ id: args.positionals[0], path: args.positionals[1], state: stringOpt(args, 'state'),

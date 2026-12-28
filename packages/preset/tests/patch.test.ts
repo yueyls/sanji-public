@@ -35,6 +35,7 @@ test('面板由同一个 bundle 注册，保留两个 UI 插槽', () => {
   assert.equal(pkg.dsh.client.immediately, true)
   assert.deepEqual(pkg.dsh.client.inject, [
     '@deepseek-ai/dsh-client-ui-conversation',
+    '@deepseek-ai/dsh-client-ui-primitives',
     '@deepseek-ai/dsh-client-ui-sidebar-right',
   ])
 })

@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { runInContext } from '../src/infra/context.ts'
+import { noteCmd } from '../src/app/note.ts'
+import { statusCmd } from '../src/app/status.ts'
 import { topicContext } from '../src/app/topic.ts'
 import { LOOKUP_DIR_BUDGET } from '../src/app/lookup.ts'
 import { makeFakeFs } from './helpers/fake-fs.ts'
@@ -168,4 +170,81 @@ test('资料目录项预算耗尽后不再递归，即使未命中也明确提�
     assert.ok(text.includes('现行 ' + id))
     assert.doesNotMatch(text, /AssertionError/)
   })
+})
+
+test('决策来源只接受明确组合，旧事件和手改的无效标记不推断', async () => {
+  const fs = fixture()
+  await runInContext(root, fs, undefined, async () => {
+    for (const [kind, origin] of [['goal', 'user'], ['wait', 'feedback'], ['decision', 'assumption'],
+      ['progress', 'ai'], ['progress', 'USER'], ['decision', 'constructor'], ['decision', '']]) {
+      await assert.rejects(noteCmd({ id, kind, origin, text: '不应落盘' }), /origin/)
+    }
+    assert.deepEqual(fs.writeAttempts, [])
+    const old = await statusCmd(id, undefined, { eventId: 'legacy-2' })
+    assert.equal(old.event!.origin, undefined)
+    const result = await noteCmd({ id, kind: 'decision', text: '约束依据', origin: 'project' })
+    assert.equal(result.origin, 'project')
+    const saved = await statusCmd(id, undefined, { eventId: result.eventId })
+    assert.equal(saved.event!.origin, 'project')
+    assert.equal(saved.entity.event_log.at(-1)!.detail!.origin, 'project')
+    fs.seed(path.join(saved.dir, 'entity.yaml'), JSON.stringify({
+      id, name: '旧来源', event_log: [
+        { type: 'note', detail: { kind: 'decision', text: '暂定假设：旧文本', origin: 'assumption' } },
+        { type: 'note', detail: { kind: 'progress', text: '用户认可', origin: 'user' } },
+      ],
+    }))
+    const status = await statusCmd(id)
+    assert.deepEqual(status.briefByKind!.map(n => n.origin), [undefined, undefined])
+    assert.equal(status.pendingCount, 0)
+  })
+})
+
+test('待核实检索只读账本，保留命名范围、关键词与预算，排除所有已取代记录', async () => {
+  const fs = fixture()
+  const dir = path.join(root, '2026-12', '09')
+  fs.seed(path.join(dir, '旧--' + id, 'entity.yaml'), JSON.stringify({
+    id, name: '旧版', event_log: [{ type: 'note', detail: { kind: 'wait', text: '旧版等待' } }],
+  }))
+  await runInContext(root, fs, undefined, async () => {
+    const first = await noteCmd({ id, kind: 'wait', text: '待核实旧记录' })
+    const guess = await noteCmd({ id, kind: 'progress', origin: 'assumption', text: '导出阈值 80%' })
+    const feedback = await noteCmd({ id, kind: 'progress', origin: 'feedback', text: '导出更细' })
+    await noteCmd({ id, kind: 'progress', origin: 'feedback', text: '导出细节待调整', supersedes: [feedback.eventId] })
+    await noteCmd({ id, kind: 'progress', text: '导出实测' })
+    await noteCmd({ id, kind: 'decision', origin: 'ai', text: '导出格式', supersedes: [first.eventId] })
+    await noteCmd({ id, kind: 'wait', text: '待模板' })
+    const ordinary = (await topicContext('导出', id)).join('\n')
+    assert.match(ordinary, /decision \[ai\].*导出格式/)
+    assert.match(ordinary, /progress \[feedback\].*导出细节待调整/)
+    assert.doesNotMatch(ordinary, /80%|导出实测|导出更细/)
+    assert.equal((await statusCmd(id)).pendingCount, 2)
+    const reads: string[] = []
+    const read = fs.readText
+    fs.readText = async p => { reads.push(p); return read(p) }
+    const pending = async (query?: string, key?: string, limit?: number) =>
+      (await topicContext(query, key, limit, true)).join('\n')
+    const count = fs.writeAttempts.length
+    const all = await pending()
+    assert.match(all, /旧命名 · 只读/)
+    assert.match(all, /旧版等待/)
+    assert.match(all, /wait .*待模板/)
+    assert.match(all, /progress \[assumption\].*导出阈值 80%/)
+    assert.doesNotMatch(all, /待核实旧记录|格式|实测|细节|配色|脚本/)
+    assert.doesNotMatch(await pending('生成器'), /旧版等待/)
+    assert.match(await pending('生成器'), /待模板/)
+    assert.match(await pending('导出 80%'), /导出阈值/)
+    assert.doesNotMatch(await pending('导出'), /待模板/)
+    assert.match(await pending(undefined, undefined, 1), /另有 2 条（含旧命名 1 条）.*limit.*20/)
+    assert.doesNotMatch(await pending(undefined, id), /旧版/)
+    assert.equal(reads.some(p => p.endsWith('.md')), false)
+    assert.equal(fs.writeAttempts.length, count)
+    await noteCmd({ id, kind: 'decision', origin: 'user', text: '确认阈值', supersedes: [guess.eventId] })
+    assert.doesNotMatch(await pending(undefined, id), /80%/)
+    assert.equal((await statusCmd(id)).pendingCount, 1)
+  })
+  await runInContext(root, fs, undefined, async () => {
+    const named = (await topicContext(undefined, id, 8, true)).join('\n')
+    assert.match(named, /旧版等待/)
+    assert.doesNotMatch(named, /待模板/)
+  }, 'named')
 })

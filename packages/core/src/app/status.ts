@@ -11,7 +11,7 @@ import { entryInfoOf, eventIdOf, normalizeRelPath, observeEntry, scanEntities, s
 import type { EntryInfo, SanjiEntity } from '../domain/entity.ts'
 import { sourcesOf } from '../domain/relations.ts'
 import type { ConsumerInfo } from '../domain/relations.ts'
-import { NOTE_KINDS, assertNoteKind } from './note.ts'
+import { NOTE_KINDS, assertNoteKind, validOrigin, type NoteOrigin } from './note.ts'
 import * as fsp from '../infra/fsp.ts'
 
 /** 一条决策类事件（mark 或 note），供 sanji_status 把它们读出来 */
@@ -23,6 +23,7 @@ export interface DecisionEvent {
   type: 'mark' | 'note'
   /** note 才有 goal / decision / wait / progress，mark 为 undefined */
   kind?: string
+  origin?: NoteOrigin
   /**
    * 人读的那一行
    * note 取 detail.text，mark 取 detail.reason（mark 的正文就叫 reason），
@@ -104,11 +105,8 @@ export interface StatusResult {
   decisionsSuperseded: number
   /** 最后活动时间 = event_log 末条 at（恒有） */
   lastActiveAt: string
-  /**
-   * 默认摘要（没有 limit / since / kind 过滤时给出）：四种 kind 各取最新一条未被显式取代的 note，
-   * 顺序 goal / decision / wait / progress；每条是完整事件，由渲染层取首句截断
-   */
   briefByKind?: DecisionEvent[]
+  pendingCount?: number
   /** 入口未设或所声明的入口不存在时，真实存在的候选入口（先根 INDEX.md，再 docs/INDEX.md） */
   fallbackEntry?: EntryInfo
   /** 精确单条分支：按 eventId 找到的那一条 mark / note（含已取代与 legacy-N） */
@@ -256,6 +254,7 @@ export function decisionOf(ev: SanjiEntity['event_log'][number], index: number):
     text: typeof d.text === 'string' ? d.text : typeof d.reason === 'string' ? d.reason : '',
   }
   if (evKind !== undefined) item.kind = evKind
+  if (validOrigin(evKind, d.origin)) item.origin = d.origin
   if (type === 'mark' && typeof d.status === 'string') item.status = d.status
   if (type === 'note' && Array.isArray(d.supersedes)) {
     item.supersedes = d.supersedes.filter((x): x is string => typeof x === 'string')
@@ -263,10 +262,10 @@ export function decisionOf(ev: SanjiEntity['event_log'][number], index: number):
   return item
 }
 
-/**
- * 四种 kind 各取最新一条未被显式取代的 note（顺序 NOTE_KINDS）
- * 默认交接摘要与定位器共用这一条规则，避免两处各算一份
- */
+export function isPending(item: DecisionEvent): boolean {
+  return item.kind === 'wait' || item.origin === 'assumption'
+}
+
 export function latestBriefs(entity: SanjiEntity): DecisionEvent[] {
   const log = entity.event_log ?? []
   const superseded = supersededNoteIds(log)
@@ -277,11 +276,11 @@ export function latestBriefs(entity: SanjiEntity): DecisionEvent[] {
     if (superseded.has(eventId)) return
     const item = decisionOf(ev, index)
     if (!item || item.kind === undefined || !NOTE_KINDS.includes(item.kind as never)) return
-    // 账本顺序越靠后越新；同 kind 后一条覆盖前一条
-    latest.set(item.kind, item)
+    const group = item.kind === 'progress' && item.origin ? item.origin : item.kind
+    latest.set(group, item)
   })
   const out: DecisionEvent[] = []
-  for (const k of NOTE_KINDS) {
+  for (const k of [...NOTE_KINDS, 'feedback', 'assumption']) {
     const item = latest.get(k)
     if (item) out.push({ ...item })
   }
@@ -450,7 +449,10 @@ export function statusOf(
     (opts.limit !== undefined && opts.limit !== null && opts.limit !== ('' as unknown)) ||
     (opts.since !== undefined && opts.since !== null && opts.since !== ('' as unknown)) ||
     (opts.kind !== undefined && opts.kind !== null && opts.kind !== '')
-  if (!filtered) result.briefByKind = latestBriefs(entity)
+  if (!filtered) {
+    result.briefByKind = latestBriefs(entity)
+    result.pendingCount = decisions.filter(isPending).length
+  }
   return result
 }
 

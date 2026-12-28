@@ -340,6 +340,7 @@ test('S11 ⭐⭐ status【不做】停滞/超期判定：结果里没有 stalled
       'eventCounts',
       'lastActiveAt',
       'ledgerWatermark',
+      'pendingCount',
       'recentDecisions',
       'sources',
     ])
@@ -349,6 +350,7 @@ test('S11 ⭐⭐ status【不做】停滞/超期判定：结果里没有 stalled
     }
     // 再加一层：空账本不该被渲染成"有决策"（新实体只有 init 一条）
     assert.deepEqual(r.recentDecisions, [], '只有 init 的账本不该有决策条目')
+    assert.equal(r.pendingCount, 0)
     assert.equal(r.decisionTotal, 0)
   })
 })

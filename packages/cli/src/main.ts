@@ -52,7 +52,7 @@ const USAGE = [
   '用法：sanji <命令> [参数...] [--root <数据根>]',
   '',
   '命令：',
-  '  context "<主题 关键词>" [--id <实体 id>] [--limit n]  跨实体找证据，默认也查旧命名资料',
+  '  context [主题] [--pending] [--id <实体 id>] [--limit n]  按主题找证据，--pending 单查待核实记录',
   '  revise <实体 id> <文档路径> --state <状态> [--by <正式文档路径> [--target-id <实体 id>]]',
   '  list   [关键词] [--brief] [--compact] [--scope <组>] [--status <active|closed|all>] [--all] [--limit <n>] [--offset <n>]',
   '         不带关键词 = 在做实体工作清单；带关键词 = 三组定位（entity/file/event）',
@@ -65,7 +65,7 @@ const USAGE = [
   '  init   <name> [--project <项目>] [--scope <维护范围>] [--entry <实体目录内相对路径>] [--scaffold]',
   '  scaffold <实体 id>   补齐交接、索引和目录模板',
   '  doc <实体 id> <标题> [--research] [--state current|reference|superseded|unknown]',
-  '  note   <实体 id> <goal|decision|wait|progress> "<正文>" [--supersedes <事件 id,...>]',
+  '  note   <实体 id> <goal|decision|wait|progress> "<正文>" [--origin <来源>] [--supersedes <事件 id,...>]',
   '  update <实体 id> [--name <新名>] [--project <项目>] [--scope <维护范围>] [--entry <路径|none>] [--status active|closed] --reason "<理由>"',
   '',
   '全局选项：',
@@ -78,7 +78,11 @@ const USAGE = [
 ].join('\n')
 
 const COMMAND_HELP: Record<string, string> = {
-  context: 'sanji context "<主题 关键词>" [--id <实体 id>] [--limit 1..20] [--named] [--root <数据根>]\n空格分词，默认 8 条。未指定 ID 时查现行和旧命名资料，指定 ID 默认查现行，--named 只查旧目录。结果仅供定位，请核实原文。',
+  context: [
+    'sanji context [主题] [--pending] [--id <实体 id>] [--limit 1..20] [--named] [--root <数据根>]',
+    '默认必填主题，按空格分词，查决定、用户意见和资料。--pending 仅列未取代的等待和暂定假设，可省略主题。',
+    '默认 8 条。未指定 ID 时查现行和旧命名资料，指定 ID 默认查现行，--named 只查旧目录。结果仅供定位，请核实原文。',
+  ].join('\n'),
   revise: 'sanji revise <实体 id> <文档路径> --state current|reference|superseded|unknown [--by <正式文档路径> [--target-id <实体 id>]]\n只改来源索引。superseded 用 --by 指明替代文档，reference 可指向已吸收调研的正式文档。目标必须是 current，默认同实体。',
   scaffold: 'sanji scaffold <实体 id> [--root <数据根>]\n补齐 HANDOFF.md、docs/INDEX.md、research/INDEX.md 和 scripts/，保留已有文件。',
   doc: [
@@ -134,11 +138,12 @@ const COMMAND_HELP: Record<string, string> = {
     '只提供名字也可以；--entry 可指向尚未写出的文件。无确认、无先搜要求。',
   ].join('\n'),
   note: [
-    'sanji note <实体 id> <goal|decision|wait|progress> "<正文>" [--supersedes <事件 id,...>] [--root <数据根>]',
+    'sanji note <实体 id> <goal|decision|wait|progress> "<正文>" [--origin <来源>] [--supersedes <事件 id,...>] [--root <数据根>]',
     'sanji note <实体 id> "<正文>" --kind <goal|decision|wait|progress>',
     '',
     '追加一条陈述到账本；不影响名称/入口/状态。正文是给下一位接手人的结论（首行一句话），',
-    '理由与证据写在实体文档里。goal=目标变了 / decision=决定的取舍 / wait=在等什么 / progress=验证边界。',
+    '理由与证据写在实体文档里。goal=目标变了 / decision=决定的取舍 / wait=在等什么 / progress=验证边界、暂定假设或用户意见。',
+    '--origin：decision 可用 user（用户确认）、project（项目约束）、ai（AI 自主）。progress 可用 assumption（暂定假设）、feedback（用户意见，未必确认）。',
     '--supersedes：显式取代同一实体更早的 note（逗号分隔或重复给多次）。',
   ].join('\n'),
   update: [

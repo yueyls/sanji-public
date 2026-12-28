@@ -99,7 +99,7 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
   {
     name: 'sanji_note',
     description:
-      '往实体的账本里记一条陈述：目标变了（goal）、做了个决定（decision）、在等什么（wait）、验证到哪一级或哪条路走不通（progress）。' +
+      '往实体的账本里记一条陈述：目标变了（goal）、做了个决定（decision）、在等什么（wait）、验证边界、暂定假设或用户意见（progress）。' +
       '只追加一条事件，不改任何字段（status 不动、目录不动）。' +
       'supersedes 显式取代同一实体更早的 note（只是事实，不认证有效性）。' +
       '接手的人靠它知道「这件事为什么走到这里」—— 产物里只有结论，没有取舍过程。',
@@ -113,7 +113,7 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
           'goal = 目标变了（原先要做 A，现在要做 B）；' +
           'decision = 做了个决定（含为什么否掉别的方案）；' +
           'wait = 在等什么、等谁；' +
-          'progress = 验证到了哪一级、哪条路试过走不通（磁盘上算不出来的那些；能现算的量仍不收）',
+          'progress = 验证边界、暂定假设或用户意见（不含能从目录推算的进度）',
       },
       text: {
         type: 'string',
@@ -122,6 +122,11 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
           '写结论与理由，可以是一段（上限 4000 字），但不写「完成了 X」这类从目录就能看出来的进度。' +
           '长篇分析、方案全文写进实体目录里的文档。' +
           '判据：目标变了、做了取舍、或在等什么，且这个理由会改变接手的人下一步怎么做 —— 才记一条。',
+      },
+      origin: {
+        type: 'string',
+        enum: ['user', 'project', 'ai', 'assumption', 'feedback'],
+        description: 'decision 可标 user（用户明确确认）、project（项目约束）、ai（AI 自主）。progress 可标 assumption（暂定假设）、feedback（用户意见，不表示确认）。其他 kind 不填。',
       },
       supersedes: {
         type: 'array',
@@ -132,9 +137,10 @@ export const TOOL_SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'sanji_context',
-    description: '按主题查找实体、决策、有效文档与脚本索引，返回精简原文线索。默认跨现行与只读旧目录，指定 id 默认只查现行。排除 work/。',
+    description: '按主题查找实体、决策、用户意见、有效文档与脚本索引。pending:true 只查未取代的等待和暂定假设。默认跨现行与只读旧目录，指定 id 默认只查现行。排除 work/。',
     params: {
-      query: { type: 'string', required: true, description: '主题，多个关键词用空格分开' },
+      query: { type: 'string', description: '主题，多个关键词用空格分开。仅 pending:true 时可省略' },
+      pending: { type: 'boolean', description: '仅列待核实记录，实际是否仍需确认请核对原文' },
       id: { type: 'string', description: '限定实体' },
       named,
       limit: { type: 'integer', minimum: 1, maximum: 20, description: '默认 8 条' },

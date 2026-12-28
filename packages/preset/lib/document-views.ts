@@ -1,5 +1,5 @@
 import * as core from '@sanji/core'
-import { describeEntry, type RenderStyle } from './format.ts'
+import { describeEntry, noteKindLabel, type RenderStyle } from './format.ts'
 
 function report(lines: string[], warnings: string[]) {
   if (warnings.length) {
@@ -41,6 +41,12 @@ export async function handoffView(args: Input, style: RenderStyle = {}) {
     '目录：' + r.dir,
     '入口：' + describeEntry(r.entry),
   ]
+  if (r.pendingCount) {
+    const hint = style.surface === 'cli'
+      ? 'sanji context --pending --id ' + id + (style.rootFlag ? ' ' + style.rootFlag : '')
+      : 'sanji_context ' + JSON.stringify({ id, named: style.named || undefined, pending: true })
+    lines.push('待核实记录 ' + r.pendingCount + ' 条（等待或暂定假设），请核对 ' + hint)
+  }
   if (r.fallbackEntry) lines.push('候选入口（未登记）：' + r.fallbackEntry.path)
   const catalog = await core.readCatalog(r.dir)
   warnings.push(...catalog.issues)
@@ -55,13 +61,14 @@ export async function handoffView(args: Input, style: RenderStyle = {}) {
   } catch (err) {
     warnings.push('HANDOFF.md 读取失败：' + String(err))
   }
-  const labels = { goal: '目标', decision: '决定', progress: '进度', wait: '等待（需核实）' }
+  const labels: Record<string, string> = { goal: '目标', decision: '决定', progress: '进度', wait: '等待（需核实）' }
   let next = ''
-  for (const [kind, label] of Object.entries(labels)) {
-    const note = r.briefByKind?.find(n => n.kind === kind)
-    if (!note) continue
+  for (const note of r.briefByKind ?? []) {
+    const { kind, origin } = note
+    if (!kind) continue
+    const label = origin ? noteKindLabel(kind, origin) : labels[kind]
     let text = note.text
-    if (kind === 'progress') {
+    if (kind === 'progress' && !origin) {
       const match = /^[ \t]*下一步[ \t]*[：:][ \t]*(\S[^\r\n]*)/m.exec(text)
       if (match) {
         next = clip(match[1])

@@ -11,6 +11,9 @@ sanji context '项目 主题' --limit 6 --root $root
 sanji list --brief --compact --root $root
 sanji handoff $id --root $root
 sanji status $id --root $root
+sanji context --pending --id $id --root $root
+sanji context '导出' --pending --root $root
+sanji status $id --event-id '<引用中的事件 ID>' --root $root
 sanji search '入口' --id $id --root $root
 sanji search '入口' --all --limit 5 --root $root
 sanji doctor $id --root $root
@@ -19,6 +22,8 @@ sanji doctor $id --root $root
 只有主题时先用 context。提示扫描不完整时，指定 ID 复查或按路径读原文。多个词用空格隔开，可由项目、实体名、维护范围、路径和原文联合匹配。默认也查旧命名资料，限制 --id 时默认查现行，加 --named 只查旧目录。单条证据只供定位，按路径和行号核对。list 和 search 加 --compact 节省上下文，search 默认排除 work/，排查草稿才加 --include-work。
 
 有 ID 时跳过全库发现，直接用 handoff 和 search --id。handoff 优先读阶段交接，status 核附件校验本。需要单条原文时加 `--event-id`。按名称或路径查用 `sanji list '关键词' --scope file --root $root`，单条账本记录用 `--scope event`，实体用 `--scope entity`。lookup 是 list 的别名。正文搜索的 --all 包括已结束实体，未标注文档按 unknown 处理。不要根据实体状态推断文档有效性。
+
+方案反馈先看引用中的绝对数据根、目录来源、实体及事件 ID，切换根或引用旧目录时尤其要复核。普通 `context` 也查未取代的用户意见。`--pending` 单查未取代的等待和标明的暂定假设，主题可省，旧记录按 `status` 或 `list --scope event` 核实。每条意见或假设只在有长期价值时记录。交接摘要分别保留普通进展、意见和假设，只有普通进展中的「下一步」用于提取行动。结果截断时按提示在原实体查 `wait` 和 `progress` 历史，每类最多取最近 200 条，可能包括已取代记录。
 
 ## 按需写入
 
@@ -30,6 +35,9 @@ sanji scaffold $id --root $root
 sanji doc $id '交互方案' --state current --root $root
 sanji doc $id '可行性实测' --research --root $root
 sanji note $id progress '已验证导出，移动端待复查' --root $root
+sanji note $id progress '导出文件暂按 UTF-8 无 BOM 处理，需确认兼容性' --origin assumption --root $root
+sanji note $id progress '用户希望导出兼容旧版表格软件' --origin feedback --root $root
+sanji note $id decision '用户确认导出 UTF-8 BOM，兼容现有表格。详见 `docs/导出方案--20250110.md`' --origin user --supersedes '<被取代的假设事件 ID>' --root $root
 sanji update $id --entry docs/INDEX.md --reason '统一从阅读顺序接手' --root $root
 ```
 

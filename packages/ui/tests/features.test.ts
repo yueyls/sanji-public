@@ -398,7 +398,7 @@ test('⭐⭐ B5 退役守卫：旧快照带 sources/delivers/edges 仍可打开�
   for (const banned of ['消费来源', '消费去向', '消费边', 'a.md', 'b.md', '给到：', '来自', '在侧栏打开']) {
     assert.ok(!body.includes(banned), '旧关系字段与关联文件名都不许上屏「' + banned + '」：' + body.slice(0, 300))
   }
-  assert.equal(det.querySelector('button'), null, '详情里没有任何文件打开按钮')
+  assert.equal(det.querySelectorAll('button:not([data-sanji-materials],[data-sanji-plans],[data-sanji-pending])').length, 0, '无可用资料时只允许详情导航按钮')
   assert.deepEqual(emitted, [], '不得调用 openResource')
 })
 

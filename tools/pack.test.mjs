@@ -90,7 +90,8 @@ test('release from locked build tools works in isolation', async t => {
     vm.runInNewContext(code, { window: { __ModuleLoader__: { load: def => { client = def } } } })
     assert.equal(client.id, manifest.name)
     const slots = []
-    client.factory(id => { assert.equal(id, 'react'); return {} }).apply({
+    const modules = new Set(['react', ...manifest.dsh.client.inject.map(id => id + '/client')])
+    client.factory(id => { assert.ok(modules.has(id), id); return {} }).apply({
       effect: fn => fn(), sidebarRightTabs: { register() {} },
       slots: { inject: (_, fn) => fn(), register: slot => slots.push(slot.name) },
     })

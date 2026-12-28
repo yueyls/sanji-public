@@ -14,7 +14,7 @@ const result: LookupResult = {
       { label: '配色.md', entityId: '20260101-1', path: 'docs/配色.md', absolutePath: root + '/2026-01/01/20260101-1/docs/配色.md' },
     ] },
     { scope: 'event', matched: 1, offset: 0, nextOffset: null, hits: [
-      { label: '备注', eventId: 'event-b', superseded: true, excerpt: '旧方案' },
+      { label: '备注', kind: 'progress', origin: 'assumption', eventId: 'event-b', superseded: true, excerpt: '旧方案' },
     ] },
   ],
 }
@@ -24,7 +24,7 @@ test('compact 保留项目范围、相对路径、历史标记与分组续查条
   assert.match(text, /20260101-1.*active.*生成器.*主题.*配色/)
   assert.match(text, /--scope entity --offset 1/)
   assert.match(text, /docs\/配色.md/)
-  assert.match(text, /已取代.*event-b.*旧方案/)
+  assert.match(text, /已取代.*progress.*assumption.*event-b.*旧方案/)
   assert.doesNotMatch(text, /D:|00:00|接手用/)
   const brief = formatLookup(result, {}, { brief: true })
   assert.match(brief, /项目：主题.*维护范围：配色/)

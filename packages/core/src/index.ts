@@ -23,7 +23,7 @@ export type { StatusResult, StatusOpts, DecisionEvent } from './app/status.ts'
 export type { LookupOpts, LookupScope, LookupRole, LookupHit, LookupGroup, LookupResult } from './app/lookup.ts'
 export type { MarkResult, UpdateInput, UpdateResult, UpdateChanges, EntityStatus } from './app/mark.ts'
 export type { InitResult } from './app/init.ts'
-export type { NoteResult, NoteKind } from './app/note.ts'
+export type { NoteResult, NoteKind, NoteOrigin } from './app/note.ts'
 
 // 用例
 export { initCmd } from './app/init.ts'

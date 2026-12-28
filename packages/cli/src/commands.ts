@@ -40,7 +40,7 @@ const listOptions: OptionSpecs = {
 }
 
 export const OPTION_SPECS: Record<string, OptionSpecs> = {
-  context: { id: { type: 'string' }, limit: { type: 'string' } },
+  context: { id: { type: 'string' }, limit: { type: 'string' }, pending: { type: 'boolean' } },
   revise: { state: { type: 'string' }, by: { type: 'string' }, 'target-id': { type: 'string' } },
   scaffold: {},
   doc: { research: { type: 'boolean' }, state: { type: 'string' } },
@@ -72,6 +72,7 @@ export const OPTION_SPECS: Record<string, OptionSpecs> = {
   note: {
     text: { type: 'string' },
     kind: { type: 'string' },
+    origin: { type: 'string' },
     supersedes: { type: 'multi' },
   },
   update: {
@@ -177,13 +178,14 @@ export async function runNote(ctx: CommandContext): Promise<CmdResult> {
   if (text === undefined) throw usageError('sanji note 缺正文', '用法：sanji note <实体 id> <goal|decision|wait|progress> "<正文>"')
   if (kind === undefined) throw usageError('sanji note 缺 kind', 'kind 只能是 goal / decision / wait / progress；写在 id 之后第二个位置或 --kind')
   const supersedes = multiOpt(ctx.args, 'supersedes')
-  const r = await core.noteCmd({ id, kind, text, supersedes })
+  const r = await core.noteCmd({ id, kind, text, origin: stringOpt(ctx.args, 'origin'), supersedes })
   await refreshView()
   return ok(
     formatNote({
       id: r.entity.id,
       name: r.entity.name,
       kind: r.kind,
+      origin: r.origin,
       text: r.text,
       at: r.at,
       dir: r.dir,

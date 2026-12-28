@@ -56,7 +56,7 @@ async function optionalText(dir: string, file: string) {
 }
 
 export async function handoffSummary(dir: string, catalog?: Catalog,
-  notes: { at: string; kind?: string; text: string }[] = []) {
+  notes: { at: string; kind?: string; origin?: string; text: string }[] = []) {
   const file = path.join(dir, 'HANDOFF.md')
   const text = await optionalText(dir, file)
   if (!text?.trim()) return []
@@ -82,14 +82,21 @@ export async function handoffSummary(dir: string, catalog?: Catalog,
   const ledgerTime = (await fsp.stat(path.join(dir, 'entity.yaml')))?.mtimeMs
   const stale = handoffTime !== undefined && ledgerTime !== undefined && ledgerTime > handoffTime
   const updates: string[] = []
-  if (handoffTime !== undefined) {
-    for (const note of notes) {
-      const time = Date.parse(note.at)
-      if (!Number.isFinite(time) || time <= handoffTime) continue
-      const label = note.kind === 'wait' ? 'wait（需核实）' : note.kind
-      const excerpt = Array.from(note.text.trim().replace(/\s+/g, ' ')).slice(0, 120).join('')
-      updates.push('交接后账本 ' + label + ' ' + note.at.slice(0, 10) + '：' + excerpt)
+  for (const note of notes) {
+    const excerpt = Array.from(note.text.trim().replace(/\s+/g, ' ')).slice(0, 120).join('')
+    const origin = note.origin ? '[' + note.origin + ']' : ''
+    if (handoffTime === undefined) {
+      if (note.kind !== 'decision' && note.kind !== 'progress') continue
+      const label = note.kind === 'decision' ? '决定' : '进展'
+      updates.push('账本最新' + label + '（交接时间未知）：' + (origin ? origin + ' ' : '') + excerpt)
+      continue
     }
+    const time = Date.parse(note.at)
+    if (!Number.isFinite(time) || time <= handoffTime) continue
+    const label = note.kind === 'wait' ? 'wait（需核实）' : (note.kind ?? 'note') + (origin ? ' ' + origin : '')
+    updates.push('交接后账本 ' + label + ' ' + note.at.slice(0, 10) + '：' + excerpt)
+  }
+  if (handoffTime !== undefined) {
     const changed: string[] = []
     const files = new Set(['docs/INDEX.md', 'research/INDEX.md', 'scripts/INDEX.md'])
     for (const [name, state] of catalog?.states ?? []) if (state === 'current') files.add(name)
@@ -105,9 +112,6 @@ export async function handoffSummary(dir: string, catalog?: Catalog,
       if (changed.length >= 4 || updates.length >= 8) break
     }
     if (changed.length) updates.push('交接后有资料改动，请核对：' + changed.join('、') + (changed.length >= 4 ? ' 等' : ''))
-  } else {
-    const decision = notes.find(n => n.kind === 'decision')
-    if (decision) updates.push('账本最新决定（交接时间未知）：' + decision.text.replace(/\s+/g, ' ').slice(0, 120))
   }
   return [...updates, 'HANDOFF.md' + (stale ? '（账本文件更新较晚，请用 status 核实）' : ''), ...lines.slice(0, 8),
     ...(lines.length > 8 ? ['其余章节见 HANDOFF.md'] : [])]

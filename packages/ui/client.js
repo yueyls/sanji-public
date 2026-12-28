@@ -17,8 +17,9 @@ window.__ModuleLoader__.load({
   id: '@sanji/dsh-ui-entities',
   factory(require) {
     const React = require('react')
+    const { MarkdownText } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const h = React.createElement
-    const sanjiVersion = '0.2.1-dev'
+    const sanjiVersion = '0.2.2-dev'
 // >>> EMBEDDED js-yaml (BEGIN — 由 tools/embed-yaml.mjs 生成，不要手改) >>>
 // 来源：packages/core/node_modules/js-yaml/dist/js-yaml.min.js（js-yaml 4.x · MIT）
 // ⚠️ 内联的理由见 tools/embed-yaml.mjs 头注（浏览器 require 只认宿主冻结表）。
@@ -103,6 +104,46 @@ window.__ModuleLoader__.load({
 
     // 文案
     const ZH = {
+      'review.title': '方案与决策',
+      'review.materials': '资料与历史',
+      'review.filter': '筛选方案',
+      'review.search': '搜索方案、理由或意见',
+      'review.all': '全部记录',
+      'review.current': '未被取代',
+      'review.decision': '未取代的决定',
+      'review.pending': '待核实',
+      'review.replaced': '已取代',
+      'review.origin': '来源',
+      'review.user': '用户确认',
+      'review.project': '项目约束',
+      'review.ai': 'AI 选择',
+      'review.assumption': '暂定假设',
+      'review.wait': '等待',
+      'review.feedback': '用户意见',
+      'review.unknown': '未标来源',
+      'review.none': '没有匹配的方案记录',
+      'review.check': '请核对假设和等待是否仍适用。',
+      'review.earlier': '取代了',
+      'review.later': '被取代于',
+      'review.more': '查看更多记录',
+      'review.preview': '预览方案',
+      'review.raw': '显示原文',
+      'review.render': '预览排版',
+      'review.copyCode': '复制代码',
+      'review.footnotes': '脚注',
+      'review.copy': '复制引用',
+      'review.copied': '已复制',
+      'review.manual': '请手动复制以下引用',
+      'review.quote': '引用到会话',
+      'review.quoted': '已引用到草稿，可补充意见后发送。',
+      'review.unavailable': '当前会话无法插入引用，请核对工作区或复制引用。',
+      'review.root': '数据根',
+      'review.entity': '实体',
+      'review.event': '事件',
+      'review.file': '文件',
+      'review.legacy': '旧目录 · 只读',
+      'review.source': '现行目录',
+      'review.excerpt': '原文摘录',
       'guide.title': '实体看板',
       'guide.description': '按项目和维护范围找成果，打开交接说明和资料入口',
       'panel.title': 'sanji 实体',
@@ -238,6 +279,46 @@ window.__ModuleLoader__.load({
       'reader.error': '无法读取文件，可能已移动或没有权限。',
     }
     const EN = {
+      'review.title': 'Plans & decisions',
+      'review.materials': 'Files & history',
+      'review.filter': 'Filter plans',
+      'review.search': 'Search decisions and feedback',
+      'review.all': 'All notes',
+      'review.current': 'Not superseded',
+      'review.decision': 'Active decisions',
+      'review.pending': 'To check',
+      'review.replaced': 'Superseded',
+      'review.origin': 'Origin',
+      'review.user': 'User confirmed',
+      'review.project': 'Project constraint',
+      'review.ai': 'AI choice',
+      'review.assumption': 'Assumption',
+      'review.wait': 'Waiting',
+      'review.feedback': 'User feedback',
+      'review.unknown': 'Unspecified origin',
+      'review.none': 'No matching notes',
+      'review.check': 'Check whether these assumptions or waits still apply.',
+      'review.earlier': 'Supersedes',
+      'review.later': 'Superseded by',
+      'review.more': 'Show more notes',
+      'review.preview': 'Preview plan',
+      'review.raw': 'Show source',
+      'review.render': 'Preview',
+      'review.copyCode': 'Copy code',
+      'review.footnotes': 'Footnotes',
+      'review.copy': 'Copy reference',
+      'review.copied': 'Copied',
+      'review.manual': 'Copy this reference manually',
+      'review.quote': 'Add to chat',
+      'review.quoted': 'Added to draft. Add your feedback before sending.',
+      'review.unavailable': 'Cannot insert here. Check the workspace or copy the reference.',
+      'review.root': 'Data root',
+      'review.entity': 'Entity',
+      'review.event': 'Event',
+      'review.file': 'File',
+      'review.legacy': 'Legacy · read only',
+      'review.source': 'Current directory',
+      'review.excerpt': 'Excerpt',
       'guide.title': 'Entity board',
       'guide.description': 'Find outcomes by project or scope and open their handoff files',
       'panel.title': 'sanji entities',
@@ -402,9 +483,11 @@ window.__ModuleLoader__.load({
     }
 
     function useWorkspace(useProjection) {
-      const local = useProjection?.('workingDirectory')
-      const host = useProjection?.('workingDirectoryHost')
-      const dataRoot = useProjection?.('sanjiDataRoot') ?? DEFAULT_ROOT
+      return workspaceOf(useProjection?.('workingDirectory'), useProjection?.('workingDirectoryHost'), useProjection?.('sanjiDataRoot'))
+    }
+
+    function workspaceOf(local, host, root) {
+      const dataRoot = root ?? DEFAULT_ROOT
       if (!safeParts(dataRoot) || dataRoot.includes('/')) return null
       if (host !== null && (typeof host?.id !== 'string' || !host.id)) return null
       const raw = host === null ? local : host.cwd
@@ -1214,6 +1297,11 @@ window.__ModuleLoader__.load({
           used.kind = true
           out.push({ k: 'kind', label: t('ev.kind'), value: noteKindLabel(d.kind, t) })
         }
+        const origin = reviewKind(d)
+        if (origin && origin !== 'unknown' && origin !== 'wait') {
+          used.origin = true
+          out.push({ k: 'origin', label: t('review.origin'), value: t('review.' + origin) })
+        }
         if (d.text !== undefined) {
           used.text = true
           out.push({ k: 'text', label: t('ev.text'), value: fmtVal(d.text) })
@@ -1494,20 +1582,101 @@ window.__ModuleLoader__.load({
       return { rows, partial }
     }
 
-    function ReaderPage({ t, source, path, back, openFile }) {
+    function conversationQuote(ctx, sessionId, workspace) {
+      if (!sessionId || !workspace) return
+      const binding = ctx.sessions?.binding(sessionId)
+      if (!binding) return
+      return text => {
+        if (ctx.sessions.binding(sessionId) !== binding) return false
+        const read = key => binding.session.projections.faceOf(key).getSnapshot()
+        const active = workspaceOf(read('workingDirectory'), read('workingDirectoryHost'), read('sanjiDataRoot'))
+        if (active?.cwd !== workspace.cwd || active.hostId !== workspace.hostId || active.dataRoot !== workspace.dataRoot) return false
+        const input = ctx.conversation.input.for(binding.ctx)
+        return input.canInsertReferences() && input.insertQuote(text)
+      }
+    }
+
+    function ReferenceActions({ discussion, event, file, offset }) {
+      const { t, entity, workspace, named, quote } = discussion
+      const [notice, setNotice] = React.useState('')
+      const root = locationOf(workspace, workspace.dataRoot)
+      const lines = [
+        'Sanji · ' + t('review.entity') + ' ' + entity.id + ' · ' + String(entity.name).replace(/\s+/g, ' '),
+        t('review.root') + ' ' + (root.hostId ? '[' + root.hostId + '] ' : '') + root.path,
+        named ? t('review.legacy') + ' · ' + entity.namedDir + ' (--named)' : t('review.source'),
+      ]
+      if (event?.id) {
+        const excerpt = String(event.detail.text || '').replace(/\s+/g, ' ').trim()
+        lines.push(t('review.event') + ' ' + event.id)
+        if (excerpt) lines.push(t('review.excerpt') + ' · ' + excerpt.slice(0, 120) + (excerpt.length > 120 ? '…' : ''))
+      }
+      if (file) lines.push(t('review.file') + ' ' + file + ':' + offset)
+      const reference = lines.join('\n')
+      async function copy() {
+        try {
+          await window.navigator.clipboard.writeText(reference)
+          setNotice('copied')
+        } catch { setNotice('manual') }
+      }
+      function insert() {
+        try { if (quote(reference) === true) return setNotice('quoted') } catch {}
+        setNotice('unavailable')
+      }
+      return h('div', { style: readerBar },
+        quote ? btn(t('review.quote'), insert, reference, true, { 'data-sanji-quote': '' }) : null,
+        btn(t('review.copy'), copy, reference, false, { 'data-sanji-copy': '' }),
+        notice ? h('span', { role: 'status', style: readerLabel }, t('review.' + notice)) : null,
+        notice === 'manual' ? h('textarea', { readOnly: true, value: reference, rows: 4,
+          'aria-label': t('review.manual'), onFocus: e => e.target.select(), style: { width: '100%', fontSize: 12, color: 'inherit', background: 'transparent' } }) : null,
+      )
+    }
+
+    function markdownPreview(text, t) {
+      const labels = { code: { copyLabel: t('review.copyCode'), copiedLabel: t('review.copied') }, footnotes: t('review.footnotes') }
+      const render = (value, key) => h(MarkdownText, { key, text: value, omitHtml: true, labels })
+      if (!text.includes('![')) return render(text, 0)
+
+      // 宿主会直接加载远程图片。围栏代码独立渲染，其他含图片标记的行保留原文。
+      const lines = text.split(/\r\n?|\n/)
+      const parts = []
+      let start = 0
+      for (let i = 0; i < lines.length; i++) {
+        const fence = /^ {0,3}(`{3,}(?!`)(?=[^`]*$)|~{3,})/.exec(lines[i])?.[1]
+        if (!fence && !lines[i].includes('![')) continue
+        if (start < i) parts.push(render(lines.slice(start, i).join('\n'), start))
+        if (fence) {
+          const first = i
+          while (++i < lines.length) {
+            const end = /^ {0,3}(`+|~+)[ \t]*$/.exec(lines[i])
+            if (end?.[1].startsWith(fence)) break
+          }
+          parts.push(render(lines.slice(first, i + 1).join('\n'), first))
+        } else {
+          parts.push(h('div', { key: i, style: { whiteSpace: 'pre-wrap' } }, lines[i]))
+        }
+        start = i + 1
+      }
+      if (start < lines.length) parts.push(render(lines.slice(start).join('\n'), start))
+      return parts
+    }
+
+    function ReaderPage({ t, source, path, back, openFile, discussion, event }) {
+      const [preview, setPreview] = React.useState(true)
+      const markdown = MarkdownText && /\.(md|markdown)$/i.test(path)
       const [offsets, setOffsets] = React.useState([1])
       const offset = offsets[offsets.length - 1]
-      const [page, setPage] = React.useState(null)
+      const [loaded, setLoaded] = React.useState(null)
+      const page = loaded?.source === source && loaded.path === path && loaded.offset === offset ? loaded.page : null
       const [notice, setNotice] = React.useState('')
       React.useEffect(() => {
         const ctl = new AbortController()
-        setPage(null)
+        const accept = page => { if (!ctl.signal.aborted) setLoaded({ source, path, offset, page }) }
         source.page(path, offset, ctl.signal).then(
-          value => { if (!ctl.signal.aborted) setPage(value) },
+          accept,
           err => {
             const error = err?.code === 'workspace-file/not-text' ? 'notText' :
               err?.code === 'workspace-file/too-large' ? 'large' : 'error'
-            if (!ctl.signal.aborted) setPage({ error })
+            accept({ error })
           },
         )
         return () => ctl.abort()
@@ -1521,14 +1690,20 @@ window.__ModuleLoader__.load({
         h('div', { style: readerBar },
           btn(t('reader.back'), back, null, false, { autoFocus: true }),
           h('strong', { style: { flex: '1 1 120px', minWidth: 0, fontSize: 13, overflowWrap: 'anywhere' } }, path),
-          btn(t('reader.open'), open),
+          markdown && page?.lines ? btn(t(preview ? 'review.raw' : 'review.render'), () => setPreview(!preview)) : null,
+          !event || page?.lines ? btn(t('reader.open'), open) : null,
         ),
         notice ? h('div', { role: 'status', style: readerLabel }, notice) : null,
         !page || page.error || !page.lines ? h('div', { role: 'status', style: readerLabel },
           !page ? t('panel.loading') : t('reader.' + (page.error || 'noText'))) :
+          markdown && preview ? h('div', { 'data-sanji-preview': path, tabIndex: 0, style: {
+            padding: 10, maxHeight: '45vh', overflow: 'auto', minWidth: 0, background: token('bg-layer-2'),
+            borderRadius: RADIUS_SM, overflowWrap: 'anywhere', userSelect: 'text' } },
+            markdownPreview(page.text, t)) :
           h('pre', { key: offset, tabIndex: 0, style: { margin: 0, padding: 10, maxHeight: '45vh', overflow: 'auto',
             fontSize: 13, lineHeight: 1.65, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', tabSize: 4, userSelect: 'text',
             background: token('bg-layer-2'), borderRadius: RADIUS_SM, minWidth: 0 } }, page.text),
+        page?.lines > 0 && !page.error && discussion ? h(ReferenceActions, { key: path + offset, discussion, event, file: path, offset }) : null,
         (offset > 1 || page?.more) ? h('div', { style: readerBar },
           offset > 1 ? btn(t('reader.previous'), () => setOffsets(offsets.slice(0, -1))) : null,
           page?.lines ? h('span', { style: readerLabel }, t('reader.lines').replace('{range}', offset + '–' + (offset + page.lines - 1))) : null,
@@ -1537,7 +1712,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ReaderBrowser({ t, source, openFile }) {
+    function ReaderBrowser({ t, source, openFile, discussion }) {
       const [folder, setFolder] = React.useState('')
       const [file, setFile] = React.useState('')
       const [input, setInput] = React.useState('')
@@ -1557,7 +1732,7 @@ window.__ModuleLoader__.load({
         if (!query) load()
         return () => { ctl.abort(); clearTimeout(timer) }
       }, [source, folder, query])
-      if (file) return h(ReaderPage, { t, source, path: file, openFile, back: () => setFile('') })
+      if (file) return h(ReaderPage, { t, source, path: file, openFile, discussion, back: () => setFile('') })
       const rows = result?.rows || []
       const status = !result ? 'panel.loading' : result.failed ? 'reader.failed' : result.partial ? 'reader.partial' :
         rows.length ? '' : query ? 'reader.none' : 'reader.empty'
@@ -1600,6 +1775,121 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function reviewKind(detail) {
+      const { kind, origin } = detail
+      if (kind === 'decision') return ['user', 'ai', 'project'].includes(origin) ? origin : 'unknown'
+      if (kind === 'wait') return 'wait'
+      if (kind === 'progress' && ['feedback', 'assumption'].includes(origin)) return origin
+    }
+
+    function reviewNotes(events) {
+      const notes = new Map()
+      for (const event of events || []) {
+        if (event?.type !== 'note' || !isPlainLedgerObject(event.detail)) continue
+        const row = { event, kind: reviewKind(event.detail), earlier: [], later: [] }
+        if (Array.isArray(event.detail.supersedes)) {
+          for (const id of event.detail.supersedes) {
+            const previous = notes.get(id)
+            if (previous) {
+              previous.later.push(event)
+              row.earlier.push(previous.event)
+            }
+          }
+        }
+        notes.set(event.id || row, row)
+      }
+      const rows = Array.from(notes.values()).filter(row => row.kind).reverse()
+      const pending = rows.filter(row => !row.later.length && (row.kind === 'assumption' || row.kind === 'wait'))
+      return { rows, pending }
+    }
+
+    function reviewPaths(text) {
+      const paths = new Set()
+      for (const match of text.matchAll(/`((?:docs|research)\/[^`\r\n]+?\.md)`/gi)) {
+        if (safeParts(match[1])?.join('/') === match[1]) paths.add(match[1])
+      }
+      return paths
+    }
+
+    function ReviewList({ discussion, review, filter, setFilter, source, openFile }) {
+      const { t } = discussion
+      const [query, setQuery] = React.useState('')
+      const [limit, setLimit] = React.useState(TIMELINE_VISIBLE)
+      const [selected, preview] = React.useState(null)
+      const current = selected && review.rows.find(row => row.event.id === selected.eventId)?.event
+      const valid = current && reviewPaths(String(current.detail.text || '')).has(selected.path)
+      React.useEffect(() => {
+        if (selected && !valid) preview(null)
+      }, [selected, valid])
+      if (valid) {
+        const back = () => preview(null)
+        if (!source?.page) return h('div', { role: 'status', style: readerBar },
+          btn(t('reader.back'), back), t(source ? 'reader.error' : 'panel.loading'))
+        return h(ReaderPage, { t, source, path: selected.path, event: current, openFile, back,
+          discussion: source.entity === discussion.entity ? discussion : null })
+      }
+      const terms = query.trim().toLowerCase().split(/\s+/)
+      const counts = { all: review.rows.length, pending: review.pending.length }
+      const visible = []
+      for (const row of review.rows) {
+        const { event, kind, later } = row
+        const groups = ['all']
+        if (later.length) groups.push('replaced')
+        else {
+          groups.push('current', kind)
+          if (event.detail.kind === 'decision') groups.push('decision')
+          if (kind === 'assumption' || kind === 'wait') groups.push('pending')
+        }
+        for (const key of groups) if (key !== 'all' && key !== 'pending') counts[key] = (counts[key] || 0) + 1
+        if (!groups.includes(filter)) continue
+        const text = (event.id + ' ' + event.detail.text).toLowerCase()
+        if (terms.every(term => text.includes(term))) visible.push(row)
+      }
+      const choices = ['current', 'pending', 'decision', 'user', 'feedback', 'ai', 'project', 'unknown', 'replaced', 'all']
+      const control = { boxSizing: 'border-box', height: 30, padding: '0 8px', minWidth: 0, fontSize: 12,
+        color: token('label-primary'), background: token('bg-layer-1'), borderRadius: RADIUS_SM, border: '1px solid ' + token('border-l1') }
+      function related(event, label) {
+        return h('details', { key: label + event.id, style: { fontSize: 12 } },
+          h('summary', { style: { cursor: 'pointer', color: token('label-secondary') } },
+            t('review.' + label) + ' · ' + fmtAt(event.at) + ' · ' + String(event.detail.text || '').slice(0, 46)),
+          h('div', { style: { whiteSpace: 'pre-wrap', userSelect: 'text', margin: '6px 0' } }, event.detail.text && String(event.detail.text)),
+          event.id ? h(ReferenceActions, { discussion, event }) : null,
+        )
+      }
+      function card({ event, kind, earlier, later }, index) {
+        const text = String(event.detail.text || '')
+        const paths = event.id ? reviewPaths(text) : []
+        return h('article', { key: event.id || index, 'data-sanji-note': event.id || '', style: {
+          display: 'grid', minWidth: 0, gap: 8, padding: 12, overflowWrap: 'anywhere', borderRadius: RADIUS_CARD,
+          border: '1px solid ' + token('border-l1'), background: token('bg-layer-2') } },
+          h('div', { style: readerBar },
+            h('strong', { style: { fontSize: 12, color: later.length ? token('label-secondary') : ACCENT } }, t('review.' + kind)),
+            later.length ? h('span', { style: readerLabel }, t('review.replaced')) : null,
+            h('time', { title: String(event.id), style: { ...readerLabel, marginLeft: 'auto' } }, fmtAt(event.at)),
+          ),
+          h('div', { style: { fontSize: 13, lineHeight: 1.6, whiteSpace: 'pre-wrap', userSelect: 'text' } }, text),
+          Array.from(paths, path => h('button', { key: path, type: 'button', onClick: () => preview({ path, eventId: event.id }),
+            style: { fontSize: 12, textAlign: 'left', background: 'transparent', color: ACCENT, border: 0,
+              padding: 0, cursor: 'pointer', overflowWrap: 'anywhere' } }, t('review.preview') + ' · ' + path)),
+          event.id ? h(ReferenceActions, { discussion, event }) : null,
+          earlier.map(e => related(e, 'earlier')), later.map(e => related(e, 'later')),
+        )
+      }
+      return h('section', { 'data-sanji-review': filter, 'aria-label': t('review.title'), style: { display: 'grid', gap: 8, minWidth: 0 } },
+        h('div', { style: readerBar },
+          h('select', { style: control, value: filter, 'aria-label': t('review.filter'),
+            onChange: e => { setFilter(e.target.value); setLimit(TIMELINE_VISIBLE) } },
+            choices.map(key => h('option', { value: key, key }, t('review.' + key) + ' · ' + (counts[key] || 0)))),
+          h('input', { type: 'search', value: query, 'aria-label': t('review.search'), placeholder: t('review.search'),
+            style: { ...control, flex: '1 1 160px' }, onChange: e => { setQuery(e.target.value); setLimit(TIMELINE_VISIBLE) } }),
+        ),
+        filter === 'pending' && review.pending.length ? h('div', { style: readerLabel }, t('review.check')) : null,
+        !visible.length ? h('div', { role: 'status', style: readerLabel }, t('review.none')) : null,
+        visible.slice(0, limit).map(card),
+        visible.length > limit ? btn(t('review.more'), () => setLimit(limit + TIMELINE_VISIBLE)) : null,
+      )
+    }
+
     function Materials(props) {
       const { t, entity, root, named, lookup, openFile } = props
       const [result, setResult] = React.useState(null)
@@ -1611,7 +1901,7 @@ window.__ModuleLoader__.load({
         const ctl = typeof AbortController === 'function' ? new AbortController() : null
         setNotice('')
         Promise.resolve().then(() => reader.current(root, entity, named, ctl && ctl.signal)).then(
-          r => { if (active) setResult(r) },
+          r => { if (active) setResult({ ...r, entity }) },
           () => { if (active) setResult({ failed: true }) },
         )
         return () => { active = false; if (ctl) ctl.abort() }
@@ -1625,6 +1915,7 @@ window.__ModuleLoader__.load({
           setNotice((await openFile(address, t)) || '')
         } catch { setNotice(t('detail.openFail')) }
       }
+      if (props.filter) return h(ReviewList, { ...props, key: props.navigation, source: result })
       return h('section', { 'aria-label': t('handoff.title'), style: { display: 'grid', gap: 6, minWidth: 0 } },
         h('strong', { style: { fontSize: 13 } }, t('handoff.title')),
         props.children,
@@ -1634,7 +1925,7 @@ window.__ModuleLoader__.load({
         h('div', { role: 'status', style: { fontSize: 12, color: token('label-secondary'), overflowWrap: 'anywhere' } },
           [note && t('handoff.' + note), result && result.unsafe && t('handoff.unsafe'),
             result && checked.some(f => f.path === result.entry && f.state === 'absent') && t('handoff.missing'), notice].filter(Boolean).join(' ')),
-        result?.directory ? h(ReaderBrowser, { t, source: result, openFile }) : null,
+        result?.directory ? h(ReaderBrowser, { t, source: result, openFile, discussion: props.discussion }) : null,
       )
     }
 
@@ -1642,6 +1933,14 @@ window.__ModuleLoader__.load({
     function EntityDetail(props) {
       const t = props.t
       const e = props.entity
+      const [filter, setFilter] = React.useState('')
+      const [navigation, setNavigation] = React.useState(0)
+      function navigate(key) {
+        setNavigation(n => n + 1)
+        setFilter(key)
+      }
+      const review = props.review
+      const discussion = { t, entity: e, named: props.named, workspace: props.workspace, quote: props.quote }
       if (!e) return null
       return h(
         'div',
@@ -1679,13 +1978,20 @@ window.__ModuleLoader__.load({
             h('dd', { key: k + '-v', style: { margin: 0, overflowWrap: 'anywhere' } }, e[k]),
           ]),
         ) : null,
-        h(Materials, { ...props, key: JSON.stringify([props.root, props.named, e.id, e.namedDir]) },
+        h('div', { style: readerBar },
+          btn(t('review.materials'), () => navigate(''), null, !filter, { 'aria-pressed': !filter, 'data-sanji-materials': '' }),
+          btn(t('review.title'), () => navigate('current'), null, !!filter && filter !== 'pending',
+            { 'aria-pressed': !!filter && filter !== 'pending', 'data-sanji-plans': '' }),
+          review.pending.length ? btn(t('review.pending') + ' · ' + review.pending.length, () => navigate('pending'), null,
+            filter === 'pending', { 'aria-pressed': filter === 'pending', 'data-sanji-pending': '' }) : null,
+        ),
+        h(Materials, { ...props, discussion, filter, setFilter, navigation },
           h('div', { 'data-sanji-entry': e.id, style: { display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap', fontSize: 12 } },
             h('span', { style: { color: token('label-secondary') } }, t('detail.entry') + '：'),
             h('code', { title: e.entry || '', style: { minWidth: 0, overflowWrap: 'anywhere', color: e.entry ? token('label-primary') : token('label-tertiary') } }, entryText(e.entry, t)),
           ),
         ),
-        field([
+        !filter && field([
           sectionTitle(
             t('detail.timeline') + '（' + decisionEvents(e.events).length + ' ' + t('events.more') + '）',
             // 锚点用不含计数的那个词（计数是显示，会变）
@@ -1794,6 +2100,7 @@ window.__ModuleLoader__.load({
           ),
           statusChip(e.status, t),
         ),
+        props.pending ? h('span', { style: { fontSize: 12, color: ACCENT } }, t('review.pending') + ' · ' + props.pending) : null,
         metadata(t('discovery.project'), e.project),
         metadata(t('discovery.scope'), e.scope),
         // 入口指针：有值才占一行（卡片要保持紧凑），未指定不在卡片上占位 —— 详情里那句「未指定」才是它该在的地方
@@ -1904,6 +2211,7 @@ window.__ModuleLoader__.load({
       const [screen, setScreen] = React.useState('board')
 
       const all = model.entities || []
+      const reviews = React.useMemo(() => new Map(all.map(e => [e, reviewNotes(e.events)])), [all])
       const lowered = finderText(query)
       const projects = React.useMemo(function () {
         const values = new Set(all.map(e => e.project || NO_PROJECT))
@@ -2013,13 +2321,14 @@ window.__ModuleLoader__.load({
        * 详情不能放进 EntityCard 里面 —— 卡片是 <button>，详情里可能有按钮 ⇒ 按钮套按钮是非法结构，所以只能是兄弟节点
        */
       const detailFor = function (e) {
-        return h(EntityDetail, { key: e.id + '\u00b7detail', t: t, entity: e, root: props.dataRoot, named: props.named, lookup: props.lookup, openFile: props.openFile })
+        return h(EntityDetail, { key: (e.namedDir || e.id) + '\u00b7detail', t: t, entity: e, review: reviews.get(e), root: props.dataRoot, named: props.named, workspace: props.workspace, quote: props.quote, lookup: props.lookup, openFile: props.openFile })
       }
 
       function cardGrid(list) {
         return h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(200px, 100%), 1fr))', gap: 8 } },
           list.map(function (e) {
             const card = h(EntityCard, {
+              pending: reviews.get(e).pending.length,
               query: lowered,
               key: e.id,
               t: t,
@@ -2560,6 +2869,7 @@ window.__ModuleLoader__.load({
           : state.status !== 'ok' ? null : h(Board, {
               named: props.named,
               dataRoot: state.dataRoot,
+              workspace, quote: props.quote,
               lookup: props.lookup,
               openFile: props.openFile,
               t: t,
@@ -2603,7 +2913,7 @@ window.__ModuleLoader__.load({
         },
         // toolbar（自动刷新 / 刷新）留在正文顶部 —— 框架的 tab 条不做业务控件
         h(EntitiesBody, {
-          sessionId, workspace, t,
+          sessionId, workspace, t, quote: props.makeQuote?.(workspace),
           load: (named, signal, subscribing) => props.readView(named ? 'named' : undefined, workspace, signal, subscribing),
           sessionTimes: props.sessionTimes,
           watch: (onChange, root, version) => props.watch(onChange, root, workspace, version),
@@ -2644,7 +2954,7 @@ window.__ModuleLoader__.load({
             },
           },
           h(EntitiesBody, {
-            sessionId: sid, workspace, wide: true, t,
+            sessionId: sid, workspace, wide: true, t, quote: conversationQuote(ctx, sid, workspace),
             lookup: (root, e, named, signal) => readMaterials(ctx, sid, root, e, named, signal, workspace),
             openFile: path => openInSidebar(ctx, sid, path, t, workspace),
             load: (named, signal, subscribing) => readView(ctx, sid, named ? 'named' : source, workspace, signal, subscribing),
@@ -2663,6 +2973,8 @@ window.__ModuleLoader__.load({
         'remote',
         'remote:workspaceFiles',
         'remote:session',
+        'sessions',
+        'conversation',
         'sidebarRight',
         // tab 类型注册表（两阶段注册的第①阶段用它）
         'sidebarRightTabs',
@@ -2775,6 +3087,7 @@ window.__ModuleLoader__.load({
                 const source = picked === 'snapshot' || picked === 'ledger' ? picked : undefined
                 return {
                   readerSessionId: sid,
+                  makeQuote: workspace => conversationQuote(ctx, sid, workspace),
                   readView: (override, workspace, signal, subscribing) => readView(ctx, sid, override || source, workspace, signal, subscribing),
                   sessionTimes: ids => readSessionTimes(ctx, ids),
                   watch: (onChange, root, workspace, version) => watchView(sid, onChange, root, workspace, version),

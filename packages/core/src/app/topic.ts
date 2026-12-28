@@ -8,7 +8,7 @@ import { dataRoot } from '../infra/paths.ts'
 import { documentInventory, emptyCatalog, parseIndex } from './documents.ts'
 import { documentDestination } from './relations.ts'
 import { isBlacklistedName, LOOKUP_DIR_BUDGET } from './lookup.ts'
-import { decisionOf, supersededNoteIds } from './status.ts'
+import { DECISION_LIMIT_MAX, decisionOf, isPending, supersededNoteIds } from './status.ts'
 
 type Hit = { entity: SanjiEntity; source: string; text: string; rank: number; named: boolean }
 const folders = new Set(['docs', 'research', 'scripts'])
@@ -112,7 +112,7 @@ async function* files(dir: string, named: boolean, warnings: string[], budget: S
   }
 }
 
-async function collect(entity: SanjiEntity, named: boolean, terms: string[], hits: ReturnType<typeof results>, warnings: string[], budget: ScanBudget) {
+async function collect(entity: SanjiEntity, named: boolean, terms: string[], hits: ReturnType<typeof results>, warnings: string[], budget: ScanBudget, pending: boolean) {
   const dir = entity.dir!
   const metadata = [entity.name, entity.project, entity.id].filter(Boolean).join(' ').toLowerCase()
   const required = terms.filter(term => !metadata.includes(term))
@@ -120,19 +120,23 @@ async function collect(entity: SanjiEntity, named: boolean, terms: string[], hit
   const extra = required.filter(term => !scope.includes(term))
   const matches = (text: string) => {
     const lower = text.toLowerCase()
-    if (extra.length) return extra.every(t => lower.includes(t))
+    if (pending || extra.length) return extra.every(t => lower.includes(t))
     return (required.length ? required : terms).some(t => lower.includes(t))
   }
   function add(rank: number, source: string, text: string) {
     hits.add({ entity, named, rank, source, text: excerpt(text, required.length ? required : terms) })
   }
-  if (!extra.length) add(2, 'entity.yaml', [entity.project, entity.scope].filter(Boolean).join(' · '))
+  if (!pending && !extra.length) add(2, 'entity.yaml', [entity.project, entity.scope].filter(Boolean).join(' · '))
   const replaced = supersededNoteIds(entity.event_log)
   for (let i = entity.event_log.length - 1; i >= 0; i--) {
     const note = decisionOf(entity.event_log[i], i)
-    if (note?.kind !== 'decision' || replaced.has(note.eventId) || !matches(note.text)) continue
-    add(1, 'decision ' + note.at.slice(0, 10) + ' ' + note.eventId, note.text)
+    if (!note || replaced.has(note.eventId)) continue
+    const relevant = pending ? isPending(note) : note.kind === 'decision' || note.origin === 'feedback'
+    if (!relevant || !matches(note.text)) continue
+    const label = note.kind + (note.origin ? ' [' + note.origin + ']' : '')
+    add(note.origin === 'feedback' ? 2 : 1, label + ' ' + note.at.slice(0, 10) + ' ' + note.eventId, note.text)
   }
+  if (pending) return
   const catalog = emptyCatalog()
   const indexes = new Map<string, string>()
   const docs: string[] = []
@@ -219,13 +223,16 @@ async function collect(entity: SanjiEntity, named: boolean, terms: string[], hit
   for (const file of scripts) if (matches(file)) add(4, '[脚本] ' + file, '')
 }
 
-export async function topicContext(query: string, id?: string, limit = 8): Promise<string[]> {
-  if (typeof query !== 'string' || !query.trim() || (id !== undefined && !id.trim())) {
+export async function topicContext(query?: string, id?: string, limit = 8, pending = false,
+  historyHint?: (max: number) => string): Promise<string[]> {
+  if (typeof pending !== 'boolean') throw new SanjiError('USAGE', 'pending 必须是布尔值')
+  if (query === undefined && !pending) throw new SanjiError('USAGE', '请指定主题 query，或用 pending 单查待核实记录')
+  if ((query !== undefined && (typeof query !== 'string' || !query.trim())) || (id !== undefined && !id.trim())) {
     throw new SanjiError('USAGE', '主题和指定的实体 ID 不能为空')
   }
   if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new SanjiError('USAGE', 'limit 需要 1..20 的整数')
   const root = dataRoot()
-  const terms = [...new Set(query.trim().toLowerCase().split(/\s+/))]
+  const terms = query ? [...new Set(query.trim().toLowerCase().split(/\s+/))] : []
   const hits = results(limit)
   const budget = new ScanBudget()
   const warnings: string[] = []
@@ -235,12 +242,13 @@ export async function topicContext(query: string, id?: string, limit = 8): Promi
       const inventory = await documentInventory(id)
       warnings.push(...inventory.warnings)
       for (const key of inventory.ids.reverse()) {
-        await collect(inventory.scan.get(key)!, named, terms, hits, warnings, budget)
+        await collect(inventory.scan.get(key)!, named, terms, hits, warnings, budget, pending)
         if (budget.skipped.size && !budget.firstSkipped) budget.firstSkipped = (named ? '旧命名 ' : '现行 ') + key
       }
     }, named ? 'named' : 'current')
   }
-  const lines = ['主题：' + clip(query, 120) + ' · ' + root]
+  const lines = [(pending ? '待核实记录：' : '主题：') + clip(query ?? '全部', 120) + ' · ' + root]
+  if (pending) lines.push('仅列未被取代的等待与暂定假设，实际是否仍待确认请核对原文。')
   const { shown } = hits
   for (const entity of new Set(shown.map(h => h.entity))) {
     const group = shown.filter(h => h.entity === entity)
@@ -250,7 +258,11 @@ export async function topicContext(query: string, id?: string, limit = 8): Promi
   }
   if (!shown.length) lines.push('已查范围内没有命中。')
   const remaining = hits.remaining()
-  if (remaining.count) lines.push(`另有 ${remaining.count} 条（含旧命名 ${remaining.named} 条），可缩小主题或指定实体。`)
+  if (remaining.count) {
+    const hint = limit < 20 ? '可将 limit 调高至 20，或增加关键词' : '请增加关键词'
+    lines.push(`另有 ${remaining.count} 条（含旧命名 ${remaining.named} 条），${hint}${id ? '' : '或指定实体'}。`)
+    if (pending) lines.push(historyHint?.(DECISION_LIMIT_MAX) ?? '可按实体查 status，kind 选 wait 或 progress，limit 最多 ' + DECISION_LIMIT_MAX + '。')
+  }
   if (remaining.named && sources.length > 1) lines.push('仅查旧命名资料：CLI 加 --named，DSH 传 named:true。')
   if (budget.skipped.size) {
     const hint = id ? '请直接查阅原文。' : '请指定实体 ID 复查，旧命名资料需保留旧目录选项。'

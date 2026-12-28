@@ -1,6 +1,6 @@
 {
   "name": "@sanji/core",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "description": "三季（sanji）核心：实体账本与只读定位。零 DSH 依赖，I/O 经 runInContext 注入（DSH ctx.fs 或 node:fs 回退）。",

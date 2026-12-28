@@ -259,3 +259,23 @@ test('STATUS 旧 recentDecisions/过滤行为保持不变：多类尾部、since
     assert.deepEqual(s.briefByKind?.map((x) => x.text), ['第4', '第5'])
   })
 })
+
+test('独立摘要保留最新未取代的进展、意见和假设，决定仍按一种归类', async () => {
+  await withRoot(async () => {
+    const { entity: { id } } = await initCmd({ name: '接手' })
+    await noteCmd({ id, kind: 'decision', origin: 'ai', text: '早期选择' })
+    await noteCmd({ id, kind: 'progress', origin: 'feedback', text: '最初意见' })
+    await noteCmd({ id, kind: 'progress', origin: 'feedback', text: '保留编辑' })
+    const newer = await noteCmd({ id, kind: 'progress', origin: 'feedback', text: '讨论图片' })
+    await noteCmd({ id, kind: 'progress', origin: 'assumption', text: '暂按排序' })
+    await noteCmd({ id, kind: 'progress', text: '已验真机' })
+    await noteCmd({ id, kind: 'decision', origin: 'user', text: '图片内嵌', supersedes: [newer.eventId] })
+    const briefs = (await statusCmd(id)).briefByKind!
+    assert.deepEqual(briefs.map(b => [b.kind, b.origin, b.text]), [
+      ['decision', 'user', '图片内嵌'],
+      ['progress', undefined, '已验真机'],
+      ['progress', 'feedback', '保留编辑'],
+      ['progress', 'assumption', '暂按排序'],
+    ])
+  })
+})

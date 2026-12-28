@@ -1,6 +1,6 @@
 {
   "name": "@sanji/dsh-preset",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "description": "Sanji 源码开发包，提供工作区工具、实体面板和 sanji-core 技能。",

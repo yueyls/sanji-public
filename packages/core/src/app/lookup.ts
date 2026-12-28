@@ -40,6 +40,7 @@ export interface LookupHit {
   briefs?: DecisionEvent[]
   eventId?: string
   kind?: string
+  origin?: DecisionEvent['origin']
   /** event / 旧档创建时间 */
   at?: string
   excerpt?: string
@@ -620,6 +621,7 @@ function lookupEvents(scan: Map<string, SanjiEntity>, n: ReturnType<typeof norma
         status: e.status,
         eventId: item.eventId,
         kind: item.type === 'mark' ? 'mark' : item.kind,
+        ...(item.origin && { origin: item.origin }),
         at: item.at,
         excerpt: textHit ? excerptAround(item.text, q) : excerptAround(item.text, ''),
         superseded: isSup,

@@ -11,6 +11,17 @@ import { dumpYaml } from '../infra/yaml.ts'
 
 export type NoteKind = 'goal' | 'decision' | 'wait' | 'progress'
 
+const originKinds = {
+  user: 'decision', project: 'decision', ai: 'decision',
+  assumption: 'progress', feedback: 'progress',
+} as const
+
+export type NoteOrigin = keyof typeof originKinds
+
+export function validOrigin(kind: string | undefined, value: unknown): value is NoteOrigin {
+  return typeof value === 'string' && Object.hasOwn(originKinds, value) && originKinds[value as NoteOrigin] === kind
+}
+
 /** 四种 kind 的合法值（供校验与文案复用，单一正本） */
 export const NOTE_KINDS: readonly NoteKind[] = ['goal', 'decision', 'wait', 'progress']
 
@@ -22,6 +33,7 @@ export interface NoteResult {
   /** 实体目录的绝对路径（事实，由 loadEntity 用目录名算出，不重算） */
   dir: string
   kind: NoteKind
+  origin?: NoteOrigin
   /**
    * 落盘的那份正文（trim 之后的那一份）
    * 必须一起交出来，渲染层若从 entity.event_log 回读拿到的是末条事件，
@@ -39,7 +51,7 @@ export function assertNoteKind(kind: unknown): NoteKind {
     throw new SanjiError(
       'USAGE',
       'kind 必须是 ' + NOTE_KINDS.join(' / ') + ' 之一，收到：' + String(kind),
-      'goal = 目标变了 / decision = 做了个决定 / wait = 在等什么 / progress = 验证到哪一级、哪条路走不通',
+      'goal = 目标变了 / decision = 做了个决定 / wait = 在等什么 / progress = 验证边界、暂定假设或用户意见',
     )
   }
   return kind as NoteKind
@@ -79,12 +91,17 @@ export function assertNoteText(text: unknown): string {
 export async function noteCmd(input: {
   id: string
   kind: NoteKind | string
+  origin?: string
   text: string
   supersedes?: string[]
 }): Promise<NoteResult> {
   const id = String(input.id ?? '')
   const kind = assertNoteKind(input.kind)
   const text = assertNoteText(input.text)
+  const origin = input.origin
+  if (origin !== undefined && !validOrigin(kind, origin)) {
+    throw new SanjiError('USAGE', 'origin 与 kind 不匹配。decision 可用 user、project、ai，progress 可用 assumption、feedback，其他类型省略 origin')
+  }
 
   // supersedes 去重（保持输入顺序），元素必须是字符串
   const rawSupersedes = input.supersedes
@@ -143,6 +160,7 @@ export async function noteCmd(input: {
 
     const nowIso = new Date().toISOString()
     const detail: Record<string, unknown> = { kind, text }
+    if (origin) detail.origin = origin
     if (supersedes.length > 0) detail.supersedes = supersedes
     log.push({ id: eventId, at: nowIso, type: 'note', detail })
     raw.event_log = log
@@ -152,5 +170,5 @@ export async function noteCmd(input: {
   }, { id })
 
   const committed = outcome.entity
-  return { entity: committed, dir, kind, text, at: outcome.at, eventId: outcome.eventId, supersedes }
+  return { entity: committed, dir, kind, origin, text, at: outcome.at, eventId: outcome.eventId, supersedes }
 }

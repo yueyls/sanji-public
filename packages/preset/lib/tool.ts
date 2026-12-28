@@ -148,6 +148,7 @@ const RUNNERS: Record<string, Runner> = {
         const input = {
           id: args.id as string,
           kind: args.kind as string,
+          origin: args.origin as string | undefined,
           text: args.text as string,
           supersedes: args.supersedes as string[] | undefined,
         }
@@ -157,6 +158,7 @@ const RUNNERS: Record<string, Runner> = {
           id: r.entity.id,
           name: r.entity.name,
           kind: r.kind,
+          origin: r.origin,
           text: r.text,
           at: r.at,
           dir: r.dir,

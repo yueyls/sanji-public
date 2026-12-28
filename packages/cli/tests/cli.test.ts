@@ -518,3 +518,65 @@ test('主题接手、索引取代与草稿隔离', () => {
   ask('update', id, '--scope', 'none', '--reason', '调整方向')
   assert.doesNotMatch(ask('handoff', id), /渲染规则/)
 })
+
+test('CLI --origin 区分决定、假设与用户意见，--pending 可不传主题', () => {
+  const root = ROOT()
+  const call = (...args: string[]) => run([...args, '--root', root])
+  const id = /已建实体 (\S+)/.exec(call('init', '稿件').stdout)![1]
+  assert.equal(call('context').code, 2)
+  assert.equal(call('note', id, 'decision', '无效', '--origin', 'feedback').code, 2)
+  const out = call('note', id, 'progress', '稿件默认三列', '--origin', 'assumption')
+  assert.match(out.stdout, /← 暂定假设/)
+  const event = /事件 (event-[\w-]+)/.exec(out.stdout)![1]
+  assert.ok(call('context', '--pending', '--id', id).stdout.includes(event))
+  assert.match(call('status', id).stdout, /progress（暂定假设）/)
+  assert.match(call('status', id, '--event-id', event).stdout, /progress（暂定假设）/)
+  assert.match(call('list', '三列', '--scope', 'event').stdout, /暂定假设/)
+  assert.match(call('note', id, 'progress', '稿件建议两列', '--origin', 'feedback').stdout, /← 用户意见/)
+  const hint = call('handoff', id).stdout
+  assert.ok(hint.includes('sanji context --pending --id ' + id + ' --root '), hint)
+  assert.match(hint, /用户意见.*稿件建议两列/)
+  assert.match(call('context', '两列').stdout, /feedback.*稿件建议两列/)
+  assert.match(call('note', id, 'decision', '改成两列', '--origin', 'user', '--supersedes', event).stdout, /← 用户确认/)
+  assert.match(call('status', id, '--kind', 'decision').stdout, /用户确认：改成两列/)
+  assert.match(call('context', '--pending').stdout, /没有命中/)
+  assert.doesNotMatch(call('handoff', id).stdout, /--pending/)
+})
+
+test('交接分开保留新意见、假设和进展，空模板也能找到普通进展的下一步', () => {
+  const root = ROOT()
+  const { id, dir, write } = sample(root, '讨论导出格式')
+  const call = (cmd: string, ...args: string[]) => run([cmd, id, ...args, '--root', root]).stdout
+  write('HANDOFF.md', '## 交接\n')
+  call('note', 'progress', '已测大文件\n下一步：验收中文路径')
+  call('note', 'progress', '下一步：允许编辑', '--origin', 'feedback')
+  call('note', 'progress', '下一步：改用 HTML', '--origin', 'assumption')
+  const fallback = call('handoff')
+  assert.deepEqual(fallback.match(/^下一步：.*$/gm), ['下一步：验收中文路径'])
+  assert.match(fallback, /用户意见.*下一步：允许编辑/)
+  assert.match(fallback, /暂定假设.*下一步：改用 HTML/)
+  write('HANDOFF.md', '## 已有结论\n默认导出 Markdown')
+  fs.utimesSync(path.join(dir, 'HANDOFF.md'), 1, 1)
+  call('note', 'progress', '路径测试完成')
+  for (const cmd of ['handoff', 'status']) {
+    const output = call(cmd)
+    for (const text of ['路径测试完成', '允许编辑', '改用 HTML']) assert.ok(output.includes(text), output)
+    assert.doesNotMatch(output, /已测大文件/)
+  }
+})
+
+test('CLI 待核实截断时可按类型续查，保留旧目录和数据根', () => {
+  const root = tmpDir('sanji space-')
+  const id = '20261209-1'
+  const old = path.join(root, '2026-12', '09', '旧名-' + id)
+  fs.mkdirSync(old, { recursive: true })
+  const event_log = Array.from({ length: 21 }, () => ({ type: 'note', detail: { kind: 'wait', text: '等待验收' } }))
+  fs.writeFileSync(path.join(old, 'entity.yaml'), JSON.stringify({ id, name: '待核实', event_log }))
+  const flags = ['--named', '--root', root]
+  const pending = run(['context', '--pending', '--id', id, '--limit', '20', ...flags]).stdout
+  assert.match(pending, /另有 1 条/)
+  for (const kind of ['wait', 'progress']) {
+    assert.ok(pending.includes('sanji status ' + id + ' --kind ' + kind + ' --limit 200 --named --root "' + root + '"'), pending)
+  }
+  assert.match(run(['status', id, '--kind', 'wait', '--limit', '200', ...flags]).stdout, /legacy-1\]/)
+})

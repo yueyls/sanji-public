@@ -1,4 +1,4 @@
-import type { ConsumerInfo, SanjiEntity, DecisionEvent, LookupResult, LookupHit, LookupGroup, UpdateChanges } from '@sanji/core'
+import type { ConsumerInfo, SanjiEntity, NoteOrigin, DecisionEvent, LookupResult, LookupHit, LookupGroup, UpdateChanges } from '@sanji/core'
 
 type DecisionDisplay = Omit<DecisionEvent, 'eventId'> & { eventId?: string }
 
@@ -137,7 +137,7 @@ function hitEntryLine(hit: LookupHit, style: RenderStyle = {}): string {
 
 function formatBriefLine(d: DecisionEvent): string {
   const kind = d.kind ?? ''
-  const label = kind ? `${kind}（${briefKindLabel(kind)}）` : 'note'
+  const label = kind ? `${kind}（${briefKindLabel(kind, d.origin)}）` : 'note'
   const text = String(d.text ?? '')
   const flat = text.replace(/\s+/g, ' ').trim()
   const chars = Array.from(flat).length
@@ -188,7 +188,7 @@ function compactLookup(r: LookupResult, style: RenderStyle, status: string, miss
       if (g.scope === 'entity') {
         tags.push(h.label !== h.entityId && h.label, routingSummary(h, true))
       } else if (g.scope === 'event') {
-        tags.push(h.kind, h.eventId, clipBrief(h.excerpt ?? h.label, EVENT_EXCERPT_MAX))
+        tags.push(h.kind, h.origin, h.eventId, clipBrief(h.excerpt ?? h.label, EVENT_EXCERPT_MAX))
       } else {
         tags.push(g.scope === 'legacy' && '历史只读', h.role, h.path ?? h.label)
       }
@@ -345,7 +345,13 @@ function formatLookupHit(r: LookupResult, g: LookupGroup, hit: LookupHit, style:
     const briefs = hit.briefs ?? []
     if (briefs.length > 0) {
       out.push('    摘要（每类最新未显式取代的 1 条，最多 100 字；不是全文）：')
-      for (const d of briefs.slice(0, 4)) out.push(formatBriefLine(d))
+      const seen = new Set<string>()
+      for (const d of briefs) {
+        const group = d.kind === 'progress' && d.origin ? d.origin : d.kind
+        if (!group || seen.has(group)) continue
+        seen.add(group)
+        out.push(formatBriefLine(d))
+      }
     } else {
       out.push('    摘要：（没有未显式取代的 note；不代表没有其他历史，也不代表已验证有效）')
     }
@@ -359,7 +365,7 @@ function formatLookupHit(r: LookupResult, g: LookupGroup, hit: LookupHit, style:
     return out
   }
   if (g.scope === 'event') {
-    const kind = hit.kind ? noteKindLabel(hit.kind) : ''
+    const kind = hit.kind ? noteKindLabel(hit.kind, hit.origin) : ''
     const tags: string[] = []
     if (hit.superseded) tags.push('已被显式取代：这是历史陈述，不代表现行结论')
     if (hit.archived) tags.push('历史旧档')
@@ -415,7 +421,7 @@ export function formatEventExact(r: {
   if (r.dir) lines.push(`目录：${r.dir}`)
   lines.push(
     '',
-    `事件 ${d.eventId ?? '（无 id）'}（${d.type === 'mark' ? '状态/元数据更新' : '陈述 note'}${d.kind ? ' · ' + d.kind + '（' + noteKindLabel(d.kind) + '）' : ''}）`,
+    `事件 ${d.eventId ?? '（无 id）'}（${d.type === 'mark' ? '状态/元数据更新' : '陈述 note'}${d.kind ? ' · ' + d.kind + '（' + noteKindLabel(d.kind, d.origin) + '）' : ''}）`,
     `  时间：${d.at}`,
   )
   if (d.type === 'mark' && d.status !== undefined) lines.push(`  状态：→ ${d.status === 'closed' ? '已了结' : d.status === 'active' ? '重开为 active' : String(d.status)}`)
@@ -572,14 +578,19 @@ const NOTE_KIND_LABEL: Record<string, string> = {
   progress: '验证边界',
 }
 
-export function noteKindLabel(kind: string | undefined): string {
+const originLabels: Record<NoteOrigin, string> = {
+  user: '用户确认', project: '项目约束', ai: 'AI 自主选择', assumption: '暂定假设', feedback: '用户意见',
+}
+
+export function noteKindLabel(kind: string | undefined, origin?: NoteOrigin): string {
+  if (origin) return originLabels[origin]
   const s = String(kind ?? '')
   return NOTE_KIND_LABEL[s] ?? s
 }
 
-function briefKindLabel(kind: string | undefined): string {
+function briefKindLabel(kind: string | undefined, origin?: NoteOrigin): string {
   if (kind === 'wait') return '等待记录'
-  return noteKindLabel(kind)
+  return noteKindLabel(kind, origin)
 }
 
 /**
@@ -599,7 +610,7 @@ export function formatOneDecision(
     const st = d.status === 'closed' ? '已了结' : d.status === 'active' ? '重开' : String(d.status ?? '')
     return `${d.at}${idTag}  状态 → ${st}${d.text ? '：' + d.text : ''}${supersedes}`
   }
-  return `${d.at}${idTag}  ${noteKindLabel(d.kind) || '记'}：${d.text}${supersedes}`
+  return `${d.at}${idTag}  ${noteKindLabel(d.kind, d.origin) || '记'}：${d.text}${supersedes}`
 }
 
 /**
@@ -625,6 +636,7 @@ export function formatNote(r: {
   id: string
   name: string
   kind: string
+  origin?: NoteOrigin
   text: string
   at: string
   dir: string
@@ -632,7 +644,7 @@ export function formatNote(r: {
   supersedes?: string[]
 }): string {
   const lines = [
-    `已记：${r.id}（${r.name}）← ${noteKindLabel(r.kind)}`,
+    `已记：${r.id}（${r.name}）← ${noteKindLabel(r.kind, r.origin)}`,
     `  ${r.text}`,
     `  记在 ${r.at}${r.eventId ? `（事件 ${r.eventId}）` : ''}；账本其余字段未动（status / 目录 / 关系都照旧）`,
   ]

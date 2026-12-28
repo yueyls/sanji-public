@@ -66,10 +66,11 @@ async function render(t: TestContext, wide = false) {
   return { ...panel, reads, listed, delayed }
 }
 
-function mount(t: TestContext, wide: boolean, workspaceFiles: unknown) {
+function mount(t: TestContext, wide: boolean, workspaceFiles: unknown, services = {}, primitives = {}) {
   const opened: string[] = []
   const slots = new Map()
-  definition.factory(() => React).apply({
+  definition.factory((id: string) => id === 'react' ? React : primitives).apply({
+    ...services,
     effect: (cb: any) => cb(), remote: { workspaceFiles },
     sidebarRight: { openResource: (address: string) => opened.push(address) },
     sidebarRightTabs: { register: () => () => {} },
@@ -103,7 +104,7 @@ function mount(t: TestContext, wide: boolean, workspaceFiles: unknown) {
 test('右栏提供自己的滚动层和客户端版本', async t => {
   const { area } = await render(t)
   assert.equal((area.firstElementChild as HTMLElement).style.overflow, 'auto')
-  assert.equal(area.querySelector('[data-sanji-version]')?.textContent, 'Sanji 0.2.1-dev')
+  assert.equal(area.querySelector('[data-sanji-version]')?.textContent, 'Sanji 0.2.2-dev')
   const shortcut = area.querySelector('[data-sanji-material="HANDOFF.md"]')!
   assert.match(shortcut.textContent!, /↗/)
   assert.match(shortcut.getAttribute('aria-label')!, /在宿主中打开.*HANDOFF/)
@@ -450,3 +451,254 @@ test('ready 不重复读取，合并连续变化与忙时重扫，手动刷新�
   await tick(800)
   assert.equal(requests.length, 5)
 })
+
+function decisionFixture(t: TestContext, wide: boolean) {
+  const note = (id: string, kind: string, text: string, origin?: string, supersedes?: string[]) =>
+    ({ id, at: '2026-12-06T12:00:00Z', type: 'note', detail: { kind, text, origin, supersedes } })
+  const ledger = { id, name: '导出格式', event_log: [
+    note('old', 'decision', '用户确认过吗？'),
+    note('previous', 'progress', '旧阈值', 'assumption'),
+    note('ignored', 'progress', '只是进展'),
+    note('resolved', 'wait', '等待测试结果'),
+    note('update', 'progress', '测试结束', undefined, ['resolved']),
+    note('unresolved', 'wait', '等待设计评审'),
+    note('assume', 'progress', '暂定保留空行', 'assumption'),
+    note('feedback', 'progress', '大文件的导出速度有待提升', 'feedback'),
+    note('rule', 'decision', '保留现有编码', 'project'),
+    note('confirmed', 'decision', '新阈值', 'user', ['previous']),
+    note('choice', 'decision', '采用缓冲区，见 `docs/方案.md`，跳过 `docs/../外部.md`', 'ai'),
+  ] }
+  const tree: Record<string, ReturnType<typeof dir>[]> = {
+    '.': [dir('.sanji')], '.sanji': [dir('2026-12')], [month]: [dir('05')], [day]: [dir(id), dir('旧名--' + id)],
+    [base]: [dir('docs')], [base + '/docs']: [file('方案.md')], [legacy]: [file('旧.md')],
+  }
+  const markdown = [
+    '| 方案 | 准确性 |', '| --- | --- |', '| A | 高 |', '',
+    '![外链](https://example.invalid/x.png)', '<script>test</script>', '',
+    '```js', 'if (![1, 2].includes(k)) return;', '```', '',
+    '行内 `![示例](url)`', '~~~~md', '![原文](https://example.invalid/a)', '~~~', '~~~~',
+    '![引用][图]', '[图]: https://example.invalid/y.png',
+  ].join('\n')
+  const pages: string[] = []
+  let fail = false
+  const files = {
+    list: async (_: unknown, loc: Location) => tree[relative(loc)] ? ok({ entries: tree[relative(loc)] }) : failure('not-found'),
+    stat: () => failure('not-regular-file', 'directory'),
+    read: (_: unknown, loc: Location) => {
+      const path = relative(loc)
+      if (path.endsWith('/entity.yaml')) return ok({ text: JSON.stringify(ledger), eof: true })
+      pages.push(path)
+      return fail ? failure('not-found') : ok({ text: markdown, offset: 1, eof: true })
+    },
+  }
+  let editable = true
+  const draft = ['原有草稿']
+  let sent = 0
+  const input = {
+    canInsertReferences: () => editable,
+    insertQuote: (text: string) => { draft.push(text); return true },
+    submit: () => { sent++ },
+  }
+  const projection: Record<string, unknown> = { workingDirectory: 'C:\\project', workingDirectoryHost: null }
+  const session = { projections: { faceOf: (key: string) => ({ getSnapshot: () => projection[key] }) } }
+  let binding = { session, ctx: {} }
+  const services = {
+    sessions: { binding: (sid: string) => sid === 's1' ? binding : undefined },
+    conversation: { input: { for: (scope: unknown) => { assert.equal(scope, binding.ctx); return input } } },
+  }
+  const primitives = {
+    MarkdownText: ({ text, omitHtml }: { text: string, omitHtml: boolean }) => {
+      assert.ok(omitHtml)
+      assert.doesNotMatch(text, /!\[(外链|引用)\]/)
+      return React.createElement('div', { 'data-rendered': '' }, text)
+    },
+  }
+  const panel = mount(t, wide, files, services, primitives)
+  const find = (q: string) => panel.area.querySelector<HTMLElement>(q)
+  const listed = () => [...panel.area.querySelectorAll<HTMLElement>('[data-sanji-note]')].map(x => x.dataset.sanjiNote)
+  const choose = async (value: string) => act(async () => {
+    const select = find('[data-sanji-review] select') as HTMLSelectElement
+    select.value = value
+    select.dispatchEvent(new window.Event('change', { bubbles: true }))
+  })
+  const search = async (value: string) => act(async () => {
+    const field = find('[data-sanji-review] input')!
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+    field.dispatchEvent(new window.Event('input', { bubbles: true }))
+  })
+  return { ...panel, find, listed, choose, search, tree, ledger, files, draft, pages, projection, markdown, sent: () => sent,
+    lock(value: boolean) { editable = !value }, changeBinding() { binding = { ...binding } }, failRead() { fail = true } }
+}
+
+for (const wide of [false, true]) {
+  const label = wide ? '主区' : '右栏'
+  test(label + '方案按来源、关键词和完整取代关系筛选，未标来源的旧决定不算确认', async t => {
+    const ui = decisionFixture(t, wide)
+    await ui.session('s1')
+    assert.match(ui.find('[data-sanji-card]')!.textContent!, /待核实 · 2/)
+    await ui.card()
+    await ui.click('[data-sanji-pending]')
+    assert.deepEqual(ui.listed(), ['assume', 'unresolved'])
+    await ui.choose('user')
+    assert.deepEqual(ui.listed(), ['confirmed'])
+    assert.match(ui.find('[data-sanji-note] details')!.textContent!, /旧阈值/)
+    await ui.choose('replaced')
+    assert.deepEqual(ui.listed(), ['resolved', 'previous'])
+    assert.match(ui.find('[data-sanji-note=resolved] details')!.textContent!, /测试结束/)
+    await ui.choose('unknown')
+    assert.deepEqual(ui.listed(), ['old'])
+    await ui.choose('decision')
+    assert.deepEqual(ui.listed(), ['choice', 'confirmed', 'rule', 'old'])
+    await ui.choose('all')
+    assert.equal(ui.listed().length, 9)
+    await ui.search('速度 大文件')
+    assert.deepEqual(ui.listed(), ['feedback'])
+    assert.match(ui.find('[data-sanji-note] strong')!.textContent!, /用户意见/)
+    assert.equal(ui.pages.length, 0)
+    await ui.choose('user')
+    assert.deepEqual(ui.listed(), [])
+    await ui.click('[data-sanji-pending]')
+    assert.deepEqual(ui.listed(), ['assume', 'unresolved'])
+  })
+
+  test(label + '从预览直接查待核实会重置检索词和分页', async t => {
+    const ui = decisionFixture(t, wide)
+    const wait = ui.ledger.event_log.find(e => e.id === 'unresolved')!
+    for (let i = 0; i < 20; i++) ui.ledger.event_log.push({ ...wait, id: 'wait-' + i })
+    await ui.session('s1')
+    await ui.card()
+    await ui.click('[data-sanji-plans]')
+    await ui.search('缓冲区')
+    await ui.button('预览方案 · docs/方案.md')
+    await ui.click('[data-sanji-pending]')
+    assert.equal(ui.listed().length, 20)
+    await ui.button('查看更多记录')
+    assert.equal(ui.listed().length, 22)
+    await ui.click('[data-sanji-pending]')
+    assert.equal(ui.listed().length, 20)
+  })
+
+  test(label + '刷新方案时跟随最新事件，原事件或引用失效时关闭预览', async t => {
+    const ui = decisionFixture(t, wide)
+    await ui.session('s1')
+    await ui.card()
+    await ui.click('[data-sanji-plans]')
+    const view = () => ui.button('预览方案 · docs/方案.md')
+    await view()
+    const event = ui.ledger.event_log.at(-1)!
+    event.detail.text = '修订版 `docs/方案.md`'
+    const ready = Promise.withResolvers<void>()
+    const list = ui.files.list
+    ui.files.list = async (sid, loc) => {
+      if (relative(loc) === base) await ready.promise
+      return list(sid, loc)
+    }
+    await ui.button('刷新')
+    assert.ok(!ui.find('[data-sanji-reader] [data-sanji-quote]'))
+    await act(async () => ready.resolve())
+    await ui.click('[data-sanji-reader] [data-sanji-quote]')
+    assert.match(ui.draft[1], /修订版/)
+    event.detail.text = '改用 `docs/其他.md`'
+    await ui.button('刷新')
+    assert.ok(!ui.find('[data-sanji-reader]'))
+    event.detail.text = '再看 `docs/方案.md`'
+    await ui.button('刷新')
+    assert.ok(!ui.find('[data-sanji-reader]'))
+    await view()
+    event.id = 'other'
+    await ui.button('刷新')
+    assert.ok(!ui.find('[data-sanji-reader]'))
+  })
+
+  test(label + '同 ID 的旧目录换了实际路径，刷新不会继承方案预览', async t => {
+    const ui = decisionFixture(t, wide)
+    const other = '另一份--' + id
+    for (const path of [legacy, day + '/' + other]) {
+      ui.tree[path] = [dir('docs')]
+      ui.tree[path + '/docs'] = [file('方案.md')]
+    }
+    await ui.session('s1')
+    await ui.button('旧目录')
+    await ui.card()
+    await ui.click('[data-sanji-plans]')
+    await ui.button('预览方案 · docs/方案.md')
+    assert.deepEqual(ui.pages, [legacy + '/docs/方案.md'])
+    ui.tree[day] = [dir(other)]
+    await ui.button('刷新')
+    assert.ok(!ui.find('[data-sanji-reader]'))
+    assert.equal(ui.pages.length, 1)
+    await ui.click('[data-sanji-plans]')
+    await ui.click('[data-sanji-note=choice] [data-sanji-quote]')
+    assert.ok(ui.draft[1].includes(other))
+  })
+
+  test(label + '按需对比 Markdown、返回、重新选待核实，不能引用缺失文件', async t => {
+    const ui = decisionFixture(t, wide)
+    await ui.session('s1')
+    await ui.card()
+    await ui.click('[data-sanji-plans]')
+    assert.ok(![...ui.area.querySelectorAll('button')].some(b => b.textContent!.startsWith('预览方案 · docs/../')))
+    const view = () => ui.button('预览方案 · docs/方案.md')
+    await view()
+    const preview = ui.find('[data-sanji-preview]')!
+    const rendered = [...preview.querySelectorAll('[data-rendered]')].map(node => node.textContent!).join('\n')
+    assert.ok(rendered.includes('| 方案 | 准确性 |\n| --- | --- |\n| A | 高 |'))
+    assert.ok(rendered.includes('```js\nif (![1, 2].includes(k)) return;\n```'))
+    assert.ok(rendered.includes('~~~~md\n![原文](https://example.invalid/a)\n~~~\n~~~~'))
+    assert.ok(preview.textContent!.includes('![示例](url)'))
+    await ui.button('显示原文')
+    assert.equal(ui.find('pre')!.textContent, ui.markdown)
+    await ui.button('预览排版')
+    assert.deepEqual(ui.pages, [base + '/docs/方案.md'])
+    await ui.click('[data-sanji-reader] [data-sanji-quote]')
+    assert.ok(ui.draft[1].includes('docs/方案.md:1') && ui.draft[1].includes('choice'))
+    await ui.click('[data-sanji-pending]')
+    assert.ok(!ui.find('[data-sanji-reader]'))
+    assert.deepEqual(ui.listed(), ['assume', 'unresolved'])
+    await ui.click('[data-sanji-plans]')
+    ui.failRead()
+    await view()
+    assert.match(ui.find('[data-sanji-reader]')!.textContent!, /无法读取/)
+    assert.ok(!ui.find('[data-sanji-reader] [data-sanji-quote]'))
+  })
+
+  test(label + '引用只追加到当前可编辑草稿，绑定、工作目录、主机或数据根变化时拒绝，允许单独复制旧记录', async t => {
+    const ui = decisionFixture(t, wide)
+    await ui.session('s1')
+    await ui.card()
+    await ui.click('[data-sanji-plans]')
+    const insert = () => ui.click('[data-sanji-note=confirmed] [data-sanji-quote]')
+    await insert()
+    assert.equal(ui.draft[0], '原有草稿')
+    for (const value of [id, 'C:/project/.sanji', 'confirmed', '新阈值']) assert.ok(ui.draft[1].includes(value))
+    ui.lock(true)
+    await insert()
+    assert.match(ui.area.textContent!, /无法插入引用/)
+    ui.lock(false)
+    for (const [key, value] of Object.entries({
+      workingDirectory: 'C:/other', workingDirectoryHost: { id: 'remote', cwd: 'C:/project' }, sanjiDataRoot: 'other',
+    })) {
+      const before = ui.projection[key]
+      ui.projection[key] = value
+      await insert()
+      ui.projection[key] = before
+    }
+    ui.changeBinding()
+    await insert()
+    assert.equal(ui.draft.length, 2)
+    assert.equal(ui.sent(), 0)
+    await ui.button('旧目录')
+    await ui.card()
+    await ui.click('[data-sanji-plans]')
+    const copy = () => ui.click('[data-sanji-note=old] [data-sanji-copy]')
+    await copy()
+    const manual = ui.find('[data-sanji-note=old] textarea') as HTMLTextAreaElement
+    assert.match(manual.value, /旧名--20261205-1.*--named/)
+    let copied = ''
+    Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: { writeText: (v: string) => { copied = v } } })
+    try {
+      await copy()
+      assert.equal(copied, manual.value)
+    } finally { Reflect.deleteProperty(window.navigator, 'clipboard') }
+  })
+}

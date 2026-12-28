@@ -121,14 +121,14 @@ const VIEW_SLOT = 'conversation.view'
 const SNAPSHOT =
   '{"generatedAt":"2026-10-11T12:44:22.928Z","entities":[],"edges":[],"counts":{"total":9,"active":6,"closed":3,"edges":8}}'
 
-test('产物形状：id 等于包名，factory 只 require react', () => {
+test('产物形状：id 等于包名，factory 仅加载 React 和宿主 Markdown 组件', () => {
   assert.equal(def.id, '@sanji/dsh-ui-entities')
   const asked: string[] = []
   const plugin = def.factory((name) => {
     asked.push(name)
     return fakeReact
   })
-  assert.deepEqual(asked, ['react'], '只该 require react（practices.md：不许 import 别的客户端包）')
+  assert.deepEqual(asked, ['react', '@deepseek-ai/dsh-client-ui-primitives/client'])
   assert.ok(typeof plugin.apply === 'function', 'factory 必须返回带 apply 的插件')
 })
 

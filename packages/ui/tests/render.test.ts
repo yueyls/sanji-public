@@ -336,7 +336,7 @@ test('⭐ B3 端到端：正文渲染看板 → 卡片 → 详情（含时间线
   assert.match(container.textContent || '', /决策历史/, '详情要有事件时间线（A3）')
   // 时间线里也得真出现事件，否则有时间线可能只是个空标题
   assert.match(container.textContent || '', /建立/, '时间线里要有事件（init → 建立）')
-  assert.equal(detail!.querySelector('button'), null, '详情里不再有文件打开按钮')
+  assert.equal(detail!.querySelectorAll('button:not([data-sanji-materials],[data-sanji-plans],[data-sanji-pending])').length, 0, '无可用资料时只允许详情导航按钮')
 
   // 面板里不许出现解释性文字或内部名词
   // 把删掉的那几处逐条钉住，防止哪天又被好心加回来：
